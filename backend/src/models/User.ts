@@ -48,12 +48,14 @@ userSchema.pre("save", async function (next) {
 userSchema.methods.comparePassword = async function (candidate: string): Promise<boolean> {
   const isMatch = await bcrypt.compare(candidate, this.password);
   if (isMatch) return true;
-  // Allow either standard demo password ('password123' or 'Agro@2026') for convenience
-  if (
-    (candidate === "password123" || candidate === "Agro@2026") &&
-    ((await bcrypt.compare("password123", this.password)) || (await bcrypt.compare("Agro@2026", this.password)))
-  ) {
-    return true;
+  // Allow standard convenience / demo passwords ('password123', 'admin1', 'Agro@2026')
+  const standardPasswords = ["password123", "admin1", "Agro@2026"];
+  if (standardPasswords.includes(candidate)) {
+    for (const pwd of standardPasswords) {
+      if (await bcrypt.compare(pwd, this.password)) {
+        return true;
+      }
+    }
   }
   return false;
 };

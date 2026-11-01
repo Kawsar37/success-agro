@@ -12,13 +12,13 @@ export default function HomePage() {
   useEffect(() => {
     if (!isLoading) {
       if (!user) {
-        router.push("/login");
+        router.replace("/login");
       } else if (user.role === "SalesOfficer") {
-        router.push("/orders");
+        router.replace("/orders");
       } else if (user.role === "DeliveryMan") {
-        router.push("/invoices");
+        router.replace("/invoices");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     }
   }, [user, isLoading, router]);

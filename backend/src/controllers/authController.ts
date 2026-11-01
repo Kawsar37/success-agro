@@ -53,11 +53,13 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
 
     const token = generateToken(user);
 
-    // Set secure HTTP-only cookie
+    const isProduction = env.NODE_ENV === "production";
+
+    // Set secure HTTP-only cookie (SameSite=None required for cross-site frontend/backend deployment)
     res.cookie("token", token, {
       httpOnly: true,
-      secure: env.NODE_ENV === "production",
-      sameSite: "lax",
+      secure: isProduction,
+      sameSite: isProduction ? "none" : "lax",
       maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
@@ -87,7 +89,12 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
 };
 
 export const logout = async (req: Request, res: Response): Promise<void> => {
-  res.clearCookie("token");
+  const isProduction = env.NODE_ENV === "production";
+  res.clearCookie("token", {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: isProduction ? "none" : "lax",
+  });
   res.status(200).json(ApiResponse.success(null, "Logged out successfully"));
 };
 

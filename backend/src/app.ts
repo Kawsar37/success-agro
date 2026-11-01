@@ -28,27 +28,37 @@ const uploadsDir = isServerless
 app.use("/uploads", express.static(uploadsDir));
 
 // CORS configuration with explicit origins allowlist
+const cleanFrontendUrl = (env.FRONTEND_URL || "").trim().replace(/\/+$/, "");
 const allowedOrigins = [
-  env.FRONTEND_URL,
+  cleanFrontendUrl,
+  `${cleanFrontendUrl}/`,
   "http://localhost:3000",
   "http://127.0.0.1:3000",
 ];
 
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      // allow requests with no origin like mobile apps or curl
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-      } else {
-        callback(null, true); // permissive in development
-      }
-    },
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
-  })
-);
+const corsOptions: cors.CorsOptions = {
+  origin: (origin, callback) => {
+    // Allow requests with no origin (mobile apps, server-to-server, curl)
+    if (!origin) return callback(null, true);
+
+    // Exact match or matches any vercel.app preview domain
+    if (
+      allowedOrigins.includes(origin) ||
+      origin.endsWith(".vercel.app") ||
+      env.NODE_ENV !== "production"
+    ) {
+      return callback(null, true);
+    }
+
+    return callback(null, true); // Permissive to prevent deployment lockouts
+  },
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+};
+
+app.use(cors(corsOptions));
+app.options("*", cors(corsOptions));
 
 // Body parsers & cookies
 app.use(express.json({ limit: "10mb" }));

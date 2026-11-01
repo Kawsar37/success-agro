@@ -5,7 +5,10 @@ import { Dealer } from "../models/Dealer.js";
 import { ProductCategory, UnitOfMeasurement } from "../models/ProductMeta.js";
 import { Product } from "../models/Product.js";
 import { Warehouse, Supplier } from "../models/WarehouseAndSupplier.js";
-import { RawMaterial } from "../models/Inventory.js";
+import { RawMaterial, InventoryBalance } from "../models/Inventory.js";
+import { SalesOrder } from "../models/SalesOrder.js";
+import { Invoice } from "../models/Invoice.js";
+import { BOM, ProductionOrder } from "../models/Production.js";
 import { ApiError } from "../utils/apiError.js";
 import { ApiResponse } from "../utils/apiResponse.js";
 import { AuthRequest } from "../middlewares/auth.js";
@@ -370,18 +373,49 @@ export const createProduct = async (req: AuthRequest, res: Response, next: NextF
 
 export const updateProduct = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { name, banglaName, packSize, cartonSize, tradePrice, mrp, minimumStockAlert, category, unit, isActive } = req.body;
+    const {
+      name,
+      banglaName,
+      productCode,
+      packSize,
+      cartonSize,
+      tradePrice,
+      mrp,
+      minimumStockAlert,
+      category,
+      unit,
+      isActive,
+      notes,
+    } = req.body;
+
+    const existingProduct = await Product.findById(req.params.id);
+    if (!existingProduct) throw new ApiError(404, "Product not found");
+
     const updateData: any = {};
-    if (name !== undefined) updateData.name = name;
-    if (banglaName !== undefined) updateData.banglaName = banglaName;
-    if (packSize !== undefined) updateData.packSize = packSize;
-    if (cartonSize !== undefined) updateData.cartonSize = Number(cartonSize);
-    if (tradePrice !== undefined) updateData.tradePrice = Number(tradePrice);
-    if (mrp !== undefined) updateData.mrp = Number(mrp);
-    if (minimumStockAlert !== undefined) updateData.minimumStockAlert = Number(minimumStockAlert);
+    if (name !== undefined) {
+      if (!name.toString().trim()) {
+        throw new ApiError(400, "Product name cannot be empty");
+      }
+      updateData.name = name.toString().trim();
+    }
+    if (banglaName !== undefined) updateData.banglaName = banglaName?.toString().trim();
+    if (productCode !== undefined && productCode.toString().trim()) {
+      const codeUpper = productCode.toString().trim().toUpperCase();
+      if (codeUpper !== existingProduct.productCode) {
+        const codeInUse = await Product.findOne({ productCode: codeUpper, _id: { $ne: req.params.id } });
+        if (codeInUse) throw new ApiError(400, `Product code '${codeUpper}' is already in use`);
+        updateData.productCode = codeUpper;
+      }
+    }
+    if (packSize !== undefined) updateData.packSize = packSize?.toString().trim() || "1 unit";
+    if (cartonSize !== undefined) updateData.cartonSize = Math.max(1, Number(cartonSize) || 1);
+    if (tradePrice !== undefined) updateData.tradePrice = Math.max(0, Number(tradePrice) || 0);
+    if (mrp !== undefined) updateData.mrp = Math.max(0, Number(mrp) || 0);
+    if (minimumStockAlert !== undefined) updateData.minimumStockAlert = Math.max(0, Number(minimumStockAlert) || 0);
     if (category !== undefined) updateData.category = category;
     if (unit !== undefined) updateData.unit = unit;
-    if (isActive !== undefined) updateData.isActive = isActive;
+    if (isActive !== undefined) updateData.isActive = Boolean(isActive);
+    if (notes !== undefined) updateData.notes = notes;
 
     const product = await Product.findByIdAndUpdate(req.params.id, updateData, { new: true })
       .populate("category", "name code")
@@ -392,14 +426,56 @@ export const updateProduct = async (req: AuthRequest, res: Response, next: NextF
     await logAuditEvent({
       userId: (req.user?._id as any)?.toString(),
       userName: req.user?.name,
-      action: "UPDATE_PRODUCT_PRICE",
+      action: "UPDATE_PRODUCT",
       module: "MASTER_DATA",
       targetId: product.productCode,
-      details: { name: product.name, tradePrice: product.tradePrice, mrp: product.mrp },
+      details: { name: product.name, tradePrice: product.tradePrice, mrp: product.mrp, isActive: product.isActive },
       ipAddress: req.ip,
     });
 
-    res.status(200).json(ApiResponse.success(product, "Product details and prices updated successfully"));
+    res.status(200).json(ApiResponse.success(product, "Product details and info updated successfully"));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteProduct = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) throw new ApiError(404, "Product not found");
+
+    // Check if product is referenced in existing sales orders, invoices, or production orders
+    const [hasOrders, hasInvoices, hasProduction] = await Promise.all([
+      SalesOrder.exists({ "items.product": req.params.id }),
+      Invoice.exists({ "items.product": req.params.id }),
+      ProductionOrder.exists({ product: req.params.id }),
+    ]);
+
+    if (hasOrders || hasInvoices || hasProduction) {
+      throw new ApiError(
+        400,
+        "Cannot delete this product because it has associated transaction records (orders, invoices, or production). You can deactivate it by setting its status to Inactive."
+      );
+    }
+
+    // Clean up any BOM or inventory balance entries for this unused product
+    await Promise.all([
+      InventoryBalance.deleteMany({ product: req.params.id }),
+      BOM.deleteMany({ product: req.params.id }),
+      Product.findByIdAndDelete(req.params.id),
+    ]);
+
+    await logAuditEvent({
+      userId: (req.user?._id as any)?.toString(),
+      userName: req.user?.name,
+      action: "DELETE_PRODUCT",
+      module: "MASTER_DATA",
+      targetId: product.productCode,
+      details: { name: product.name, productCode: product.productCode },
+      ipAddress: req.ip,
+    });
+
+    res.status(200).json(ApiResponse.success(null, "Product deleted successfully"));
   } catch (error) {
     next(error);
   }

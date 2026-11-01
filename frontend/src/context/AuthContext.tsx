@@ -55,12 +55,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(newUser);
     localStorage.setItem("token", newToken);
     localStorage.setItem("user", JSON.stringify(newUser));
-    if (newUser.role === "SalesOfficer") {
-      router.push("/orders");
-    } else if (newUser.role === "DeliveryMan") {
-      router.push("/invoices");
+    const targetRoute =
+      newUser.role === "SalesOfficer"
+        ? "/orders"
+        : newUser.role === "DeliveryMan"
+        ? "/invoices"
+        : "/dashboard";
+
+    if (typeof window !== "undefined") {
+      window.location.href = targetRoute;
     } else {
-      router.push("/dashboard");
+      router.push(targetRoute);
     }
   };
 
@@ -74,7 +79,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
     localStorage.removeItem("token");
     localStorage.removeItem("user");
-    router.push("/login");
+    if (typeof window !== "undefined") {
+      window.location.href = "/login";
+    } else {
+      router.push("/login");
+    }
   };
 
   const isSalesOfficer = user?.role === "SalesOfficer";

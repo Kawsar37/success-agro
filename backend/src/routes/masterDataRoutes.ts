@@ -19,6 +19,7 @@ import {
   getProductById,
   createProduct,
   updateProduct,
+  deleteProduct,
   getWarehouses,
   createWarehouse,
   getSuppliers,
@@ -56,6 +57,7 @@ router.get("/products", getProducts);
 router.get("/products/:id", getProductById);
 router.post("/products", authorize("ManagingDirector", "Admin"), createProduct);
 router.put("/products/:id", authorize("ManagingDirector", "Admin"), updateProduct);
+router.delete("/products/:id", authorize("ManagingDirector", "Admin"), deleteProduct);
 
 // Warehouses
 router.get("/warehouses", getWarehouses);

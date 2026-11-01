@@ -21,7 +21,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   useEffect(() => {
     if (!isLoading) {
       if (!user) {
-        router.push("/login");
+        router.replace("/login");
         return;
       }
 
@@ -30,7 +30,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         const allowedPrefixes = ["/orders", "/dealers", "/collections"];
         const isAllowed = allowedPrefixes.some((prefix) => pathname.startsWith(prefix));
         if (!isAllowed) {
-          router.push("/orders");
+          router.replace("/orders");
         }
       }
 
@@ -39,7 +39,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         const allowedPrefixes = ["/invoices", "/dealers"];
         const isAllowed = allowedPrefixes.some((prefix) => pathname.startsWith(prefix));
         if (!isAllowed) {
-          router.push("/invoices");
+          router.replace("/invoices");
         }
       }
     }

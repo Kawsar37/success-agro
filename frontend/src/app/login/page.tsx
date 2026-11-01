@@ -1,17 +1,54 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
-import api from "@/lib/api";
+import api, { isLocalhostOnRemoteHost } from "@/lib/api";
 import { toast } from "sonner";
-import { Lock, Phone, ArrowRight, Eye, EyeOff } from "lucide-react";
+import { Lock, Phone, ArrowRight, Eye, EyeOff, AlertCircle } from "lucide-react";
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const { login, user, isLoading } = useAuth();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadingNotice, setLoadingNotice] = useState("");
+  const [apiWarning, setApiWarning] = useState<string | null>(null);
+
+  // If already authenticated, redirect immediately
+  useEffect(() => {
+    if (!isLoading && user) {
+      const target =
+        user.role === "SalesOfficer"
+          ? "/orders"
+          : user.role === "DeliveryMan"
+          ? "/invoices"
+          : "/dashboard";
+      window.location.href = target;
+    }
+  }, [user, isLoading]);
+
+  // Check if deployed without NEXT_PUBLIC_API_URL configured
+  useEffect(() => {
+    if (isLocalhostOnRemoteHost()) {
+      setApiWarning(
+        "Notice: Frontend is deployed, but NEXT_PUBLIC_API_URL is pointing to localhost or unset. Please configure NEXT_PUBLIC_API_URL in your hosting platform (e.g. Vercel) to point to your live backend API."
+      );
+    }
+  }, []);
+
+  // Display notice if backend takes longer than 2.5s (e.g. cold start)
+  useEffect(() => {
+    let timer: NodeJS.Timeout;
+    if (loading) {
+      timer = setTimeout(() => {
+        setLoadingNotice("Connecting to server (waking up cloud backend, please wait)...");
+      }, 2500);
+    } else {
+      setLoadingNotice("");
+    }
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -21,20 +58,30 @@ export default function LoginPage() {
     }
 
     setLoading(true);
+    setLoadingNotice("");
     try {
       const res = await api.post("/auth/login", {
         phone: identifier.trim(),
         email: identifier.trim(),
         password,
       });
-      if (res.data.success) {
+      if (res.data?.success) {
         toast.success("Welcome back! Login successful");
         login(res.data.data.token, res.data.data.user);
+        // Keep loading true so user sees redirecting state
+        return;
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.message || "Invalid phone number or password");
-    } finally {
       setLoading(false);
+      if (err.code === "ECONNABORTED" || err.message?.includes("timeout")) {
+        toast.error("Connection timed out. The backend server took too long to respond. Please try again.");
+      } else if (!err.response) {
+        toast.error(
+          "Network error: Unable to reach backend server. Please verify your deployment's NEXT_PUBLIC_API_URL and server status."
+        );
+      } else {
+        toast.error(err.response?.data?.message || "Invalid phone number or password");
+      }
     }
   };
 
@@ -55,6 +102,13 @@ export default function LoginPage() {
       </div>
 
       <div className="mt-6 sm:mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        {apiWarning && (
+          <div className="mb-4 p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5 text-xs text-amber-800">
+            <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+            <div className="leading-relaxed">{apiWarning}</div>
+          </div>
+        )}
+
         <div className="bg-white py-6 px-5 sm:py-8 sm:px-10 shadow-sm border border-slate-200/80 rounded-2xl">
           <form className="space-y-5" onSubmit={handleSubmit}>
             <div>
@@ -113,9 +167,15 @@ export default function LoginPage() {
               disabled={loading}
               className="w-full flex justify-center items-center gap-2 py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-emerald-500 transition-colors disabled:opacity-50"
             >
-              {loading ? "Authenticating..." : "Sign in to ERP"}
+              {loading ? (loadingNotice ? "Connecting..." : "Authenticating...") : "Sign in to ERP"}
               <ArrowRight className="w-4 h-4" />
             </button>
+
+            {loadingNotice && (
+              <p className="text-xs text-amber-600 text-center animate-pulse font-medium">
+                {loadingNotice}
+              </p>
+            )}
           </form>
         </div>
       </div>
