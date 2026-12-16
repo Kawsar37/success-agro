@@ -1064,6 +1064,8 @@ export const getDealerLedger = async (
         cashInvoiceAmount: cashInv,
         credit,
         paymentDate: entry.paymentDate || (credit > 0 ? entry.date : null),
+        bonusDate: entry.bonusDate || (bonus > 0 ? entry.date : null),
+        returnDate: entry.returnDate || (ret > 0 ? entry.date : null),
         bonusAmount: bonus,
         adjustmentAmount: adj,
         returnAmount: ret,
@@ -1126,6 +1128,8 @@ export const addDealerLedgerEntry = async (
       cashInvoiceAmount,
       paymentAmount,
       paymentDate,
+      bonusDate,
+      returnDate,
       bonusAmount,
       adjustmentAmount,
       returnAmount,
@@ -1201,6 +1205,8 @@ export const addDealerLedgerEntry = async (
           moneyReceiptNumber: moneyReceiptNumber?.trim(),
           date: entryDate,
           paymentDate: paymentDate ? new Date(paymentDate) : credit > 0 ? entryDate : undefined,
+          bonusDate: bonus > 0 ? (bonusDate ? new Date(bonusDate) : entryDate) : undefined,
+          returnDate: ret > 0 ? (returnDate ? new Date(returnDate) : entryDate) : undefined,
           description: desc,
           debit,
           credit,
@@ -1251,6 +1257,8 @@ export const updateDealerLedgerEntry = async (
       cashInvoiceAmount,
       paymentAmount,
       paymentDate,
+      bonusDate,
+      returnDate,
       bonusAmount,
       adjustmentAmount,
       returnAmount,
@@ -1309,6 +1317,8 @@ export const updateDealerLedgerEntry = async (
     if (description) entry.description = description.trim();
     if (notes !== undefined) entry.notes = notes.trim();
     if (paymentDate !== undefined) entry.paymentDate = paymentDate ? new Date(paymentDate) : undefined;
+    if (bonusDate !== undefined) entry.bonusDate = bonusDate ? new Date(bonusDate) : undefined;
+    if (returnDate !== undefined) entry.returnDate = returnDate ? new Date(returnDate) : undefined;
 
     entry.debit = newDebit;
     entry.credit = newCredit;

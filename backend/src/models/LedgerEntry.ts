@@ -36,6 +36,8 @@ export interface ILedgerEntry extends Document {
   invoiceNumber?: string;
   moneyReceiptNumber?: string;
   paymentDate?: Date;
+  bonusDate?: Date;
+  returnDate?: Date;
   cashInvoiceAmount?: number;
   adjustmentAmount?: number;
   bonusAmount?: number;
@@ -88,6 +90,8 @@ const ledgerEntrySchema = new Schema<ILedgerEntry>(
     invoiceNumber: { type: String, trim: true },
     moneyReceiptNumber: { type: String, trim: true },
     paymentDate: { type: Date },
+    bonusDate: { type: Date },
+    returnDate: { type: Date },
     cashInvoiceAmount: { type: Number, default: 0 },
     adjustmentAmount: { type: Number, default: 0 },
     bonusAmount: { type: Number, default: 0 },
