@@ -126,6 +126,12 @@ export const changePassword = async (
     if (!currentPassword || !newPassword) {
       throw new ApiError(400, "Please provide current and new password");
     }
+    if (typeof newPassword !== "string" || newPassword.length < 8) {
+      throw new ApiError(400, "New password must be at least 8 characters long");
+    }
+    if (newPassword === currentPassword) {
+      throw new ApiError(400, "New password must be different from the current password");
+    }
 
     const user = await User.findById(req.user?._id).select("+password");
     if (!user || !(await user.comparePassword(currentPassword))) {

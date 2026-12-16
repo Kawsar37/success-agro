@@ -1,9 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import { ChangePasswordModal } from "@/components/auth/ChangePasswordModal";
 import { useQuery } from "@tanstack/react-query";
 import api from "@/lib/api";
 import {
@@ -22,6 +23,7 @@ import {
   BarChart3,
   Settings,
   LogOut,
+  KeyRound,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -53,6 +55,7 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onClose }) => {
   const pathname = usePathname();
   const { user, logout, isSalesOfficer, isDeliveryMan } = useAuth();
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
 
   // Query pending collection count for Admin badge
   const { data: pendingData } = useQuery({
@@ -164,16 +167,25 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onClose 
           <p className="text-xs font-semibold text-white truncate">{user?.name}</p>
           <p className="text-[11px] text-slate-400 truncate">{user?.email}</p>
         </div>
-        <button
-          onClick={() => {
-            if (isMobile && onClose) onClose();
-            logout();
-          }}
-          title="Logout"
-          className="p-2 text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 rounded-lg transition-colors shrink-0"
-        >
-          <LogOut className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            onClick={() => setIsChangePasswordOpen(true)}
+            title="Change Password"
+            className="p-2 text-slate-400 hover:text-emerald-300 hover:bg-emerald-950/30 rounded-lg transition-colors"
+          >
+            <KeyRound className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => {
+              if (isMobile && onClose) onClose();
+              logout();
+            }}
+            title="Logout"
+            className="p-2 text-slate-400 hover:text-rose-400 hover:bg-rose-950/30 rounded-lg transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </>
   );
@@ -204,6 +216,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen = false, onClose 
       >
         {renderNavContent(true)}
       </aside>
+
+      <ChangePasswordModal
+        isOpen={isChangePasswordOpen}
+        onClose={() => setIsChangePasswordOpen(false)}
+      />
     </>
   );
 };

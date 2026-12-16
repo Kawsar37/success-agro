@@ -146,6 +146,51 @@ describe("Success Agro ERP - Authentication & Role Verification", () => {
     const res = await request(app).get("/api/v1/master-data/dealers");
     expect(res.status).toBe(401);
   });
+
+  it("changes a user's password and requires the new password on next login", async () => {
+    const user = await User.create({
+      name: "Password Test User",
+      email: "password.test@successagro.com",
+      phone: "01799999999",
+      password: "TempPass@123",
+      role: "Admin",
+      isActive: true,
+    });
+
+    const loginRes = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: user.email, password: "TempPass@123" });
+    expect(loginRes.status).toBe(200);
+    const token = loginRes.body.data.token;
+
+    const wrongCurrentRes = await request(app)
+      .post("/api/v1/auth/change-password")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ currentPassword: "WrongPass@123", newPassword: "FreshPass@123" });
+    expect(wrongCurrentRes.status).toBe(400);
+
+    const shortPasswordRes = await request(app)
+      .post("/api/v1/auth/change-password")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ currentPassword: "TempPass@123", newPassword: "short" });
+    expect(shortPasswordRes.status).toBe(400);
+
+    const changeRes = await request(app)
+      .post("/api/v1/auth/change-password")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ currentPassword: "TempPass@123", newPassword: "FreshPass@123" });
+    expect(changeRes.status).toBe(200);
+
+    const oldLoginRes = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: user.email, password: "TempPass@123" });
+    expect(oldLoginRes.status).toBe(401);
+
+    const newLoginRes = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: user.email, password: "FreshPass@123" });
+    expect(newLoginRes.status).toBe(200);
+  });
 });
 
 describe("Success Agro ERP - Sales Officer Strict Isolation Rules", () => {

@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { ChangePasswordModal } from "@/components/auth/ChangePasswordModal";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/api";
 import Link from "next/link";
@@ -18,6 +19,7 @@ import {
   ArrowRight,
   Clock,
   Menu,
+  KeyRound,
 } from "lucide-react";
 
 interface NavbarProps {
@@ -28,6 +30,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileMenu }) => {
   const { user, isAdmin } = useAuth();
   const queryClient = useQueryClient();
   const [isOpen, setIsOpen] = useState(false);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const today = new Date().toLocaleDateString("en-GB", {
@@ -307,16 +310,29 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileMenu }) => {
 
         <div className="h-8 w-px bg-slate-200" />
 
-        <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => setIsChangePasswordOpen(true)}
+          title="Change Password"
+          className="flex items-center gap-3 px-2 py-1.5 -mx-2 rounded-lg hover:bg-slate-50 transition-colors"
+        >
           <div className="w-9 h-9 rounded-full bg-emerald-100 border border-emerald-300 flex items-center justify-center text-emerald-700 font-bold text-sm">
             {user?.name?.charAt(0) || "U"}
           </div>
           <div className="hidden sm:block text-left">
             <p className="text-xs font-semibold text-slate-800 leading-tight">{user?.name}</p>
-            <p className="text-[11px] text-emerald-600 font-medium leading-tight">{user?.role}</p>
+            <p className="text-[11px] text-emerald-600 font-medium leading-tight flex items-center gap-1">
+              {user?.role}
+              <KeyRound className="w-3 h-3" />
+            </p>
           </div>
-        </div>
+        </button>
       </div>
+
+      <ChangePasswordModal
+        isOpen={isChangePasswordOpen}
+        onClose={() => setIsChangePasswordOpen(false)}
+      />
     </header>
   );
 };
