@@ -14,6 +14,7 @@ import {
   BookOpen,
   Users,
   Printer,
+  Download,
   Plus,
   Search,
   Trash2,
@@ -314,6 +315,72 @@ function LedgerContent() {
     addEntryMutation.mutate(payload);
   };
 
+  const openLandscapePrint = () => {
+    const styleId = "ledger-landscape-print-style";
+    document.getElementById(styleId)?.remove();
+
+    const style = document.createElement("style");
+    style.id = styleId;
+    style.textContent = `
+      @page {
+        size: A4 landscape;
+        margin: 8mm;
+      }
+      @media print {
+        [data-sonner-toaster] {
+          display: none !important;
+        }
+        html, body {
+          width: 297mm !important;
+          margin: 0 !important;
+          padding: 0 !important;
+        }
+        main {
+          width: 100% !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          overflow: visible !important;
+        }
+        .printable-ledger-sheet {
+          width: 100% !important;
+          max-width: none !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          border: none !important;
+        }
+        .printable-ledger-sheet .overflow-x-auto {
+          overflow: visible !important;
+        }
+        .printable-ledger-sheet table {
+          min-width: 0 !important;
+          width: 100% !important;
+          font-size: 9px !important;
+          page-break-inside: auto;
+        }
+        .printable-ledger-sheet th,
+        .printable-ledger-sheet td {
+          padding: 3px 4px !important;
+          white-space: nowrap;
+        }
+        .printable-ledger-sheet thead {
+          display: table-header-group;
+        }
+        .printable-ledger-sheet tfoot {
+          display: table-footer-group;
+        }
+      }
+    `;
+    document.head.appendChild(style);
+
+    const cleanup = () => {
+      style.remove();
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    window.print();
+    window.setTimeout(cleanup, 60000);
+  };
+
   return (
     <AppShell>
       <div className="space-y-6 print:space-y-0 print:m-0 print:p-0">
@@ -326,13 +393,23 @@ function LedgerContent() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
-              onClick={() => window.print()}
-              className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg shadow-sm transition active:scale-95"
+              onClick={() => {
+                toast.info("Choose “Save as PDF” as the destination to download the ledger.");
+                openLandscapePrint();
+              }}
+              className="flex-1 sm:flex-none justify-center inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg shadow-sm transition active:scale-95"
+            >
+              <Download className="w-4 h-4" />
+              <span>Save / Download PDF</span>
+            </button>
+            <button
+              onClick={openLandscapePrint}
+              className="flex-1 sm:flex-none justify-center inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg shadow-sm transition active:scale-95"
             >
               <Printer className="w-4 h-4" />
-              <span>Print Ledger Area Only</span>
+              <span>Print Ledger (Landscape)</span>
             </button>
           </div>
         </div>
