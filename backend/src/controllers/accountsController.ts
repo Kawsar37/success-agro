@@ -1057,6 +1057,7 @@ export const getDealerLedger = async (
         sessionYear: entry.sessionYear || getYearFromDate(entry.date),
         invoiceNumber: entry.invoiceNumber || (debit > 0 ? entry.referenceNumber : ""),
         moneyReceiptNumber: entry.moneyReceiptNumber || (credit > 0 ? entry.referenceNumber : ""),
+        bankReceiptNumber: entry.bankReceiptNumber || "",
         referenceNumber: entry.referenceNumber,
         transactionType: entry.transactionType,
         description: entry.description,
@@ -1122,6 +1123,7 @@ export const addDealerLedgerEntry = async (
       date,
       invoiceNumber,
       moneyReceiptNumber,
+      bankReceiptNumber,
       transactionType,
       description,
       invoiceAmount,
@@ -1203,6 +1205,7 @@ export const addDealerLedgerEntry = async (
           referenceNumber: refNo,
           invoiceNumber: invoiceNumber?.trim(),
           moneyReceiptNumber: moneyReceiptNumber?.trim(),
+          bankReceiptNumber: bankReceiptNumber?.trim(),
           date: entryDate,
           paymentDate: paymentDate ? new Date(paymentDate) : credit > 0 ? entryDate : undefined,
           bonusDate: bonus > 0 ? (bonusDate ? new Date(bonusDate) : entryDate) : undefined,
@@ -1251,6 +1254,7 @@ export const updateDealerLedgerEntry = async (
       date,
       invoiceNumber,
       moneyReceiptNumber,
+      bankReceiptNumber,
       transactionType,
       description,
       invoiceAmount,
@@ -1313,6 +1317,7 @@ export const updateDealerLedgerEntry = async (
     entry.sessionYear = newSession.year;
     if (invoiceNumber !== undefined) entry.invoiceNumber = invoiceNumber.trim();
     if (moneyReceiptNumber !== undefined) entry.moneyReceiptNumber = moneyReceiptNumber.trim();
+    if (bankReceiptNumber !== undefined) entry.bankReceiptNumber = bankReceiptNumber.trim();
     if (transactionType) entry.transactionType = transactionType;
     if (description) entry.description = description.trim();
     if (notes !== undefined) entry.notes = notes.trim();

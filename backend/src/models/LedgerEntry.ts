@@ -35,6 +35,7 @@ export interface ILedgerEntry extends Document {
   // Enhanced fields for dealer customer ledger matching Success Agro physical ledger
   invoiceNumber?: string;
   moneyReceiptNumber?: string;
+  bankReceiptNumber?: string;
   paymentDate?: Date;
   bonusDate?: Date;
   returnDate?: Date;
@@ -89,6 +90,7 @@ const ledgerEntrySchema = new Schema<ILedgerEntry>(
     runningBalance: { type: Number, required: true },
     invoiceNumber: { type: String, trim: true },
     moneyReceiptNumber: { type: String, trim: true },
+    bankReceiptNumber: { type: String, trim: true },
     paymentDate: { type: Date },
     bonusDate: { type: Date },
     returnDate: { type: Date },

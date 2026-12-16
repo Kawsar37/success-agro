@@ -109,6 +109,7 @@ function LedgerContent() {
     bonusDate: new Date().toISOString().split("T")[0],
     returnDate: new Date().toISOString().split("T")[0],
     moneyReceiptNumber: "",
+    bankReceiptNumber: "",
     notes: "",
   };
   const [formData, setFormData] = useState(initialForm);
@@ -274,6 +275,7 @@ function LedgerContent() {
       bonusDate: defaultDate,
       returnDate: defaultDate,
       moneyReceiptNumber: "",
+      bankReceiptNumber: "",
       notes: "",
     });
     setIsManualModalOpen(true);
@@ -308,6 +310,7 @@ function LedgerContent() {
       payload.paymentAmount = numAmt;
       payload.paymentDate = formData.paymentDate || formData.date;
       payload.moneyReceiptNumber = formData.moneyReceiptNumber?.trim();
+      payload.bankReceiptNumber = formData.bankReceiptNumber?.trim();
     } else if (entryType === "BONUS") {
       payload.transactionType = "ADJUSTMENT";
       payload.bonusAmount = numAmt;
@@ -616,7 +619,7 @@ function LedgerContent() {
                         <th colSpan={3} className="py-2 px-3 text-center border-r border-slate-700 uppercase tracking-wider">
                           INVOICE
                         </th>
-                        <th colSpan={2} className="py-2 px-3 text-center border-r border-slate-700 uppercase tracking-wider">
+                        <th colSpan={4} className="py-2 px-3 text-center border-r border-slate-700 uppercase tracking-wider">
                           PAYMENT
                         </th>
                         <th colSpan={2} className="py-2 px-3 text-center border-r border-slate-400 uppercase tracking-wider">
@@ -639,6 +642,8 @@ function LedgerContent() {
 
                         {/* Payment Side */}
                         <th className="py-2 px-3 text-center border-r border-slate-400 w-32">Payment Date</th>
+                        <th className="py-2 px-3 text-center border-r border-slate-400 w-28">MR No.</th>
+                        <th className="py-2 px-3 text-center border-r border-slate-400 w-32">Bank Receipt No.</th>
                         <th className="py-2 px-3 text-right border-r border-slate-700 w-32">Amount</th>
 
                         {/* Bonus Side */}
@@ -656,7 +661,7 @@ function LedgerContent() {
                     <tbody className="divide-y divide-slate-300 font-mono">
                       {ledgerEntries.length === 0 ? (
                         <tr>
-                          <td colSpan={isAdmin ? 10 : 9} className="py-8 text-center text-slate-400 font-sans">
+                          <td colSpan={isAdmin ? 12 : 11} className="py-8 text-center text-slate-400 font-sans">
                             No ledger transactions recorded yet. Add an invoice, payment, bonus, or return above.
                           </td>
                         </tr>
@@ -683,6 +688,12 @@ function LedgerContent() {
                               {/* Payment Side */}
                               <td className="py-1.5 px-3 text-center border-r border-slate-400">
                                 {isPayment && row.paymentDate ? formatDate(row.paymentDate) : ""}
+                              </td>
+                              <td className="py-1.5 px-3 text-center border-r border-slate-400 font-semibold">
+                                {isPayment ? row.moneyReceiptNumber || "" : ""}
+                              </td>
+                              <td className="py-1.5 px-3 text-center border-r border-slate-400 font-semibold">
+                                {isPayment ? row.bankReceiptNumber || "" : ""}
                               </td>
                               <td className="py-1.5 px-3 text-right font-bold border-r border-slate-700 text-emerald-800">
                                 {isPayment ? (row.credit).toLocaleString() : ""}
@@ -735,9 +746,9 @@ function LedgerContent() {
                         <td className="py-2 px-3 text-right border-r border-slate-700 font-mono text-sm">
                           {(ledgerSummary.totalInvoiced || 0).toLocaleString()}
                         </td>
-                        <td className="py-2 px-3 text-center border-r border-slate-400 font-mono">
-                          0
-                        </td>
+                        <td className="py-2 px-3 text-center border-r border-slate-400 font-mono"></td>
+                        <td className="py-2 px-3 text-center border-r border-slate-400 font-mono"></td>
+                        <td className="py-2 px-3 text-center border-r border-slate-400 font-mono"></td>
                         <td className="py-2 px-3 text-right border-r border-slate-700 font-mono text-emerald-800 text-sm">
                           {(ledgerSummary.totalPaid || 0).toLocaleString()}
                         </td>
@@ -763,6 +774,11 @@ function LedgerContent() {
                         <td className="py-2.5 px-3 text-center border-r border-slate-400 font-mono">
                           {(ledgerSummary.closingBalance || 0).toLocaleString()} ৳
                         </td>
+                        <td className="py-2.5 px-3 text-center border-r border-slate-700 font-mono">
+                          0
+                        </td>
+                        <td className="py-2.5 px-3 text-center border-r border-slate-400 font-mono"></td>
+                        <td className="py-2.5 px-3 text-center border-r border-slate-400 font-mono"></td>
                         <td className="py-2.5 px-3 text-center border-r border-slate-700 font-mono">
                           0
                         </td>
@@ -1082,7 +1098,7 @@ function LedgerContent() {
             </div>
 
             {/* Date Input */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block font-semibold text-slate-700 uppercase mb-1">
                   {entryType === "PAYMENT"
@@ -1137,18 +1153,32 @@ function LedgerContent() {
               )}
 
               {entryType === "PAYMENT" && (
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase mb-1">
-                    M.R. No. (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. MR-1045"
-                    value={formData.moneyReceiptNumber}
-                    onChange={(e) => setFormData({ ...formData, moneyReceiptNumber: e.target.value })}
-                    className="w-full py-2 px-3 border border-slate-300 rounded-lg text-sm"
-                  />
-                </div>
+                <>
+                  <div>
+                    <label className="block font-semibold text-slate-700 uppercase mb-1">
+                      M.R. No. (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. MR-1045"
+                      value={formData.moneyReceiptNumber}
+                      onChange={(e) => setFormData({ ...formData, moneyReceiptNumber: e.target.value })}
+                      className="w-full py-2 px-3 border border-slate-300 rounded-lg text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 uppercase mb-1">
+                      Bank Receipt No. (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. BR-2045"
+                      value={formData.bankReceiptNumber}
+                      onChange={(e) => setFormData({ ...formData, bankReceiptNumber: e.target.value })}
+                      className="w-full py-2 px-3 border border-slate-300 rounded-lg text-sm"
+                    />
+                  </div>
+                </>
               )}
             </div>
 
