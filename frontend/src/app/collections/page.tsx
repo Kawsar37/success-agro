@@ -59,6 +59,8 @@ export default function CollectionsPage() {
     depositSlipNumber: "",
     receiptImageUrl: "",
     collectionDate: new Date().toISOString().split("T")[0],
+    session: (new Date().getMonth() <= 5 ? "JAN_JUN" : "JUL_DEC") as "JAN_JUN" | "JUL_DEC",
+    sessionYear: new Date().getFullYear(),
     depositDate: new Date().toISOString().split("T")[0],
     chequeNumber: "",
     chequeBank: "",
@@ -236,6 +238,8 @@ export default function CollectionsPage() {
       depositSlipNumber: collectionForm.depositSlipNumber,
       receiptImageUrl: finalImageUrl || undefined,
       collectionDate: collectionForm.collectionDate,
+      session: collectionForm.session,
+      sessionYear: collectionForm.sessionYear,
       depositDate: collectionForm.depositDate,
       chequeNumber: collectionForm.chequeNumber,
       chequeBank: collectionForm.chequeBank,
@@ -760,9 +764,57 @@ export default function CollectionsPage() {
                   type="date"
                   required
                   value={collectionForm.collectionDate}
-                  onChange={(e) => setCollectionForm({ ...collectionForm, collectionDate: e.target.value })}
+                  onChange={(e) => {
+                    const date = e.target.value;
+                    const parsed = date ? new Date(`${date}T00:00:00`) : new Date();
+                    setCollectionForm({
+                      ...collectionForm,
+                      collectionDate: date,
+                      session: (parsed.getMonth() <= 5 ? "JAN_JUN" : "JUL_DEC") as
+                        | "JAN_JUN"
+                        | "JUL_DEC",
+                      sessionYear: parsed.getFullYear(),
+                    });
+                  }}
                   className="w-full text-xs border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-emerald-500"
                 />
+              </div>
+
+              {/* Ledger Session */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Ledger Session
+                  </label>
+                  <select
+                    value={collectionForm.session}
+                    onChange={(e) =>
+                      setCollectionForm({
+                        ...collectionForm,
+                        session: e.target.value as "JAN_JUN" | "JUL_DEC",
+                      })
+                    }
+                    className="w-full text-xs font-semibold border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-emerald-500 bg-white"
+                  >
+                    <option value="JAN_JUN">January - June</option>
+                    <option value="JUL_DEC">July - December</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Session Year
+                  </label>
+                  <input
+                    type="number"
+                    min="2000"
+                    max="2100"
+                    value={collectionForm.sessionYear}
+                    onChange={(e) =>
+                      setCollectionForm({ ...collectionForm, sessionYear: Number(e.target.value) })
+                    }
+                    className="w-full text-xs border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
               </div>
 
               {/* Target Bank / Cash Account */}

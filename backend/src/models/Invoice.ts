@@ -28,6 +28,8 @@ export interface IInvoice extends Document {
   deliveryStatus?: "Pending" | "Dispatched" | "Delivered";
   deliveryDate?: Date;
   invoiceDate: Date;
+  session?: "JAN_JUN" | "JUL_DEC";
+  sessionYear?: number;
   dueDate?: Date;
   isCancelled: boolean;
   notes?: string;
@@ -74,6 +76,8 @@ const invoiceSchema = new Schema<IInvoice>(
     },
     deliveryDate: { type: Date },
     invoiceDate: { type: Date, default: Date.now },
+    session: { type: String, enum: ["JAN_JUN", "JUL_DEC"] },
+    sessionYear: { type: Number },
     dueDate: { type: Date },
     isCancelled: { type: Boolean, default: false },
     notes: { type: String },

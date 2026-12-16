@@ -79,6 +79,8 @@ export interface ICollection extends Document {
   amount: number;
   paymentMethod: PaymentMethod;
   collectionDate: Date;
+  session?: "JAN_JUN" | "JUL_DEC";
+  sessionYear?: number;
   depositDate?: Date;
   moneyReceiptNumber?: string;
   depositSlipNumber?: string;
@@ -113,6 +115,8 @@ const collectionSchema = new Schema<ICollection>(
       enum: ["Cash", "BankTransfer", "Cheque", "bKash", "Nagad", "Rocket"],
     },
     collectionDate: { type: Date, default: Date.now },
+    session: { type: String, enum: ["JAN_JUN", "JUL_DEC"] },
+    sessionYear: { type: Number },
     depositDate: { type: Date },
     moneyReceiptNumber: { type: String, trim: true },
     depositSlipNumber: { type: String, trim: true },

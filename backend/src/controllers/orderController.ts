@@ -9,6 +9,7 @@ import { ApiResponse } from "../utils/apiResponse.js";
 import { generateSequentialId } from "../utils/idGenerator.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
 import { createNotification } from "../models/Notification.js";
+import { applyDealerSessionDelta, resolveLedgerSession, withSessionMetadata } from "../utils/sessionUtils.js";
 
 export const getOrders = async (
   req: AuthRequest,
@@ -79,7 +80,16 @@ export const createOrder = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const { dealerId, items, deliveryAddress, notes, discountAmount = 0 } = req.body;
+    const {
+      dealerId,
+      items,
+      deliveryAddress,
+      notes,
+      discountAmount = 0,
+      orderDate,
+      session: requestedSession,
+      sessionYear: requestedSessionYear,
+    } = req.body;
 
     if (!dealerId || !items || !Array.isArray(items) || items.length === 0) {
       throw new ApiError(400, "Please provide dealerId and at least one order line item");
@@ -89,6 +99,13 @@ export const createOrder = async (
     if (!dealer) {
       throw new ApiError(404, "Dealer not found");
     }
+
+    const orderDateValue = orderDate ? new Date(orderDate) : new Date();
+    const { session, year: sessionYear } = resolveLedgerSession(
+      orderDateValue,
+      requestedSession,
+      requestedSessionYear
+    );
 
     let salesOfficerId = req.body.salesOfficerId;
     if (req.user?.role === "SalesOfficer") {
@@ -137,6 +154,9 @@ export const createOrder = async (
       discountAmount: effectiveDiscount,
       totalAmount: grandTotal,
       status: "PENDING",
+      orderDate: orderDateValue,
+      session,
+      sessionYear,
       deliveryAddress: deliveryAddress || dealer.address,
       notes,
       createdBy: req.user?._id,
@@ -245,6 +265,12 @@ export const updateOrderStatus = async (
       throw new ApiError(404, "Sales order not found");
     }
 
+    const { session, year: sessionYear } = resolveLedgerSession(
+      order.orderDate || new Date(),
+      order.session,
+      order.sessionYear
+    );
+
     if (order.status === "CONVERTED") {
       throw new ApiError(400, "Cannot change status of an order that has already been converted to an invoice.");
     }
@@ -260,24 +286,36 @@ export const updateOrderStatus = async (
     if (wasApproved && (status === "CANCELLED" || status === "REJECTED")) {
       const dealer = await Dealer.findById(order.dealer);
       if (dealer) {
-        dealer.currentBalance = Math.max(0, dealer.currentBalance - order.totalAmount);
+        const newDealerBalance = applyDealerSessionDelta(
+          dealer,
+          session,
+          sessionYear,
+          -order.totalAmount
+        );
         await dealer.save();
 
-        await LedgerEntry.create({
-          entityType: "DEALER",
-          dealer: dealer._id,
-          transactionType: "ADJUSTMENT",
-          referenceNumber: `${order.orderNumber}-CANCEL`,
-          invoiceNumber: order.orderNumber,
-          referenceId: (order._id as any).toString(),
-          date: new Date(),
-          description: `Sales Order #${order.orderNumber} ${status === "CANCELLED" ? "Cancelled" : "Rejected"} (Reversal)`,
-          debit: 0,
-          credit: order.totalAmount,
-          runningBalance: dealer.currentBalance,
-          isManual: false,
-          createdBy: req.user?._id,
-        });
+        await LedgerEntry.create(
+          withSessionMetadata(
+            {
+              entityType: "DEALER",
+              dealer: dealer._id,
+              transactionType: "ADJUSTMENT",
+              referenceNumber: `${order.orderNumber}-CANCEL`,
+              invoiceNumber: order.orderNumber,
+              referenceId: (order._id as any).toString(),
+              date: new Date(),
+              description: `Sales Order #${order.orderNumber} ${status === "CANCELLED" ? "Cancelled" : "Rejected"} (Reversal)`,
+              debit: 0,
+              credit: order.totalAmount,
+              runningBalance: newDealerBalance,
+              isManual: false,
+              createdBy: req.user?._id,
+            },
+            new Date(),
+            session,
+            sessionYear
+          )
+        );
       }
     }
 
@@ -330,7 +368,12 @@ export const updateOrderStatus = async (
           });
 
           if (!existingLedger) {
-            dealer.currentBalance += order.totalAmount;
+            const newDealerBalance = applyDealerSessionDelta(
+              dealer,
+              session,
+              sessionYear,
+              order.totalAmount
+            );
             await dealer.save();
 
             const totalQuantity = order.items.reduce(
@@ -338,21 +381,28 @@ export const updateOrderStatus = async (
               0
             );
 
-            await LedgerEntry.create({
-              entityType: "DEALER",
-              dealer: dealer._id,
-              transactionType: "INVOICE",
-              referenceNumber: order.orderNumber,
-              invoiceNumber: order.orderNumber,
-              referenceId: (order._id as any).toString(),
-              date: order.orderDate || new Date(),
-              description: `Sales Order #${order.orderNumber} Approved (${totalQuantity} pcs, ${order.items.length} product${order.items.length > 1 ? "s" : ""})`,
-              debit: order.totalAmount,
-              credit: 0,
-              runningBalance: dealer.currentBalance,
-              isManual: false,
-              createdBy: req.user?._id,
-            });
+            await LedgerEntry.create(
+              withSessionMetadata(
+                {
+                  entityType: "DEALER",
+                  dealer: dealer._id,
+                  transactionType: "INVOICE",
+                  referenceNumber: order.orderNumber,
+                  invoiceNumber: order.orderNumber,
+                  referenceId: (order._id as any).toString(),
+                  date: order.orderDate || new Date(),
+                  description: `Sales Order #${order.orderNumber} Approved (${totalQuantity} pcs, ${order.items.length} product${order.items.length > 1 ? "s" : ""})`,
+                  debit: order.totalAmount,
+                  credit: 0,
+                  runningBalance: newDealerBalance,
+                  isManual: false,
+                  createdBy: req.user?._id,
+                },
+                order.orderDate || new Date(),
+                session,
+                sessionYear
+              )
+            );
           }
         }
       }
@@ -410,28 +460,45 @@ export const cancelOrder = async (
       throw new ApiError(400, "Sales order is already cancelled.");
     }
 
+    const { session, year: sessionYear } = resolveLedgerSession(
+      order.orderDate || new Date(),
+      order.session,
+      order.sessionYear
+    );
     const wasApproved = order.status === "APPROVED";
     if (wasApproved) {
       const dealer = await Dealer.findById(order.dealer);
       if (dealer) {
-        dealer.currentBalance = Math.max(0, dealer.currentBalance - order.totalAmount);
+        const newDealerBalance = applyDealerSessionDelta(
+          dealer,
+          session,
+          sessionYear,
+          -order.totalAmount
+        );
         await dealer.save();
 
-        await LedgerEntry.create({
-          entityType: "DEALER",
-          dealer: dealer._id,
-          transactionType: "ADJUSTMENT",
-          referenceNumber: `${order.orderNumber}-CANCEL`,
-          invoiceNumber: order.orderNumber,
-          referenceId: (order._id as any).toString(),
-          date: new Date(),
-          description: `Sales Order #${order.orderNumber} Cancelled (Reversal)`,
-          debit: 0,
-          credit: order.totalAmount,
-          runningBalance: dealer.currentBalance,
-          isManual: false,
-          createdBy: req.user?._id,
-        });
+        await LedgerEntry.create(
+          withSessionMetadata(
+            {
+              entityType: "DEALER",
+              dealer: dealer._id,
+              transactionType: "ADJUSTMENT",
+              referenceNumber: `${order.orderNumber}-CANCEL`,
+              invoiceNumber: order.orderNumber,
+              referenceId: (order._id as any).toString(),
+              date: new Date(),
+              description: `Sales Order #${order.orderNumber} Cancelled (Reversal)`,
+              debit: 0,
+              credit: order.totalAmount,
+              runningBalance: newDealerBalance,
+              isManual: false,
+              createdBy: req.user?._id,
+            },
+            new Date(),
+            session,
+            sessionYear
+          )
+        );
       }
     }
 

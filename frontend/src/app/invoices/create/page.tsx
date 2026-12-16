@@ -21,6 +21,10 @@ export default function CreateInvoicePage() {
   const [discountAmount, setDiscountAmount] = useState<number | string>(0);
   const [transportCharge, setTransportCharge] = useState<number | string>(0);
   const [notes, setNotes] = useState("");
+  const [session, setSession] = useState<"JAN_JUN" | "JUL_DEC">(
+    new Date().getMonth() <= 5 ? "JAN_JUN" : "JUL_DEC"
+  );
+  const [sessionYear, setSessionYear] = useState(new Date().getFullYear());
 
   const { data: dealers } = useQuery({
     queryKey: ["dealers-for-inv"],
@@ -94,12 +98,17 @@ export default function CreateInvoicePage() {
         })),
         discountAmount: Math.max(0, Number(discountAmount) || 0),
         transportCharge: Math.max(0, Number(transportCharge) || 0),
+        session,
+        sessionYear,
         notes,
       });
       return res.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["dealers"] });
+      queryClient.invalidateQueries({ queryKey: ["dealer-ledger"] });
+      queryClient.invalidateQueries({ queryKey: ["dealers-ledger-summary"] });
       toast.success("Invoice created & warehouse stock deducted!");
       router.push("/invoices");
     },
@@ -168,6 +177,35 @@ export default function CreateInvoicePage() {
                       </option>
                     ))}
                   </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-slate-100 pt-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                    Ledger Session
+                  </label>
+                  <select
+                    value={session}
+                    onChange={(e) => setSession(e.target.value as "JAN_JUN" | "JUL_DEC")}
+                    className="w-full py-2.5 px-3 border border-slate-300 rounded-lg text-sm text-slate-800"
+                  >
+                    <option value="JAN_JUN">January - June</option>
+                    <option value="JUL_DEC">July - December</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                    Session Year
+                  </label>
+                  <input
+                    type="number"
+                    min="2000"
+                    max="2100"
+                    value={sessionYear}
+                    onChange={(e) => setSessionYear(Number(e.target.value))}
+                    className="w-full py-2.5 px-3 border border-slate-300 rounded-lg text-sm text-slate-800"
+                  />
                 </div>
               </div>
             </div>

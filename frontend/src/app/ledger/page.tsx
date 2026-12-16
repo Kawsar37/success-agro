@@ -23,6 +23,40 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 
+type LedgerSession = "JAN_JUN" | "JUL_DEC";
+
+const sessionLabel = (session: LedgerSession) =>
+  session === "JAN_JUN" ? "জানুয়ারী / জুন" : "জুলাই / ডিসেম্বর";
+
+const MIN_LEDGER_YEAR = 2020;
+const MAX_LEDGER_YEAR = Math.max(2040, new Date().getFullYear() + 5);
+const LEDGER_YEARS = Array.from(
+  { length: MAX_LEDGER_YEAR - MIN_LEDGER_YEAR + 1 },
+  (_, index) => MIN_LEDGER_YEAR + index
+);
+
+const filterLabelClass =
+  "block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5";
+const filterControlClass =
+  "w-full h-10 text-sm font-semibold text-slate-800 bg-white border border-slate-200 rounded-lg px-3 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
+
+function LedgerFilterField({
+  label,
+  children,
+  className = "",
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <label className={filterLabelClass}>{label}</label>
+      {children}
+    </div>
+  );
+}
+
 export default function LedgerPage() {
   return (
     <Suspense
@@ -50,9 +84,16 @@ function LedgerContent() {
   const [activeTab, setActiveTab] = useState<"customer" | "salesOfficer">("customer");
 
   // ================= TAB 1: CUSTOMER LEDGER STATE =================
+  const today = new Date();
+  const defaultSession: LedgerSession = today.getMonth() <= 5 ? "JAN_JUN" : "JUL_DEC";
+
   const [selectedDealerId, setSelectedDealerId] = useState<string>(urlDealerId);
-  const [periodNote, setPeriodNote] = useState<string>("পীরগাছা - জুলাই / ডিসেম্বর - ২০২৪");
+  const [selectedSession, setSelectedSession] = useState<LedgerSession>(defaultSession);
+  const [selectedYear, setSelectedYear] = useState<number>(today.getFullYear());
+  const [territoryFilter, setTerritoryFilter] = useState<string>("");
   const [dealerSearchTerm, setDealerSearchTerm] = useState<string>("");
+
+  const periodLabel = `${sessionLabel(selectedSession)} - ${selectedYear}`;
 
   // Modals for Customer Ledger
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
@@ -74,17 +115,34 @@ function LedgerContent() {
 
   // 1. Fetch Dealers List
   const { data: dealers, isLoading: loadingDealers } = useQuery({
-    queryKey: ["dealers-ledger-summary"],
-    queryFn: async () => (await api.get("/accounts/dealers-ledger-summary")).data.data,
+    queryKey: ["dealers-ledger-summary", selectedSession, selectedYear, territoryFilter],
+    queryFn: async () =>
+      (
+        await api.get("/accounts/dealers-ledger-summary", {
+          params: {
+            session: selectedSession,
+            sessionYear: selectedYear,
+            territoryId: territoryFilter || undefined,
+          },
+        })
+      ).data.data,
+  });
+
+  const { data: territories } = useQuery({
+    queryKey: ["territories-filter"],
+    queryFn: async () => (await api.get("/master-data/territories")).data.data,
   });
 
   // Auto-select dealer
   React.useEffect(() => {
-    if (!selectedDealerId && dealers && dealers.length > 0) {
-      if (urlDealerId && dealers.some((d: any) => d._id === urlDealerId)) {
-        setSelectedDealerId(urlDealerId);
-      } else {
-        setSelectedDealerId(dealers[0]._id);
+    if (dealers && dealers.length > 0) {
+      const stillVisible = dealers.some((d: any) => d._id === selectedDealerId);
+      if (!selectedDealerId || !stillVisible) {
+        if (urlDealerId && dealers.some((d: any) => d._id === urlDealerId)) {
+          setSelectedDealerId(urlDealerId);
+        } else {
+          setSelectedDealerId(dealers[0]._id);
+        }
       }
     }
   }, [dealers, selectedDealerId, urlDealerId]);
@@ -94,10 +152,14 @@ function LedgerContent() {
     data: dealerLedgerData,
     isLoading: loadingDealerLedger,
   } = useQuery({
-    queryKey: ["dealer-ledger", selectedDealerId],
+    queryKey: ["dealer-ledger", selectedDealerId, selectedSession, selectedYear],
     queryFn: async () => {
       if (!selectedDealerId) return null;
-      return (await api.get(`/accounts/dealer-ledger/${selectedDealerId}`)).data.data;
+      return (
+        await api.get(`/accounts/dealer-ledger/${selectedDealerId}`, {
+          params: { session: selectedSession, sessionYear: selectedYear },
+        })
+      ).data.data;
     },
     enabled: !!selectedDealerId,
   });
@@ -126,10 +188,14 @@ function LedgerContent() {
     data: officerLedgerData,
     isLoading: loadingOfficerLedger,
   } = useQuery({
-    queryKey: ["sales-officer-ledger", selectedOfficerId],
+    queryKey: ["sales-officer-ledger", selectedOfficerId, selectedSession, selectedYear],
     queryFn: async () => {
       if (!selectedOfficerId) return null;
-      return (await api.get(`/accounts/sales-officer-ledger/${selectedOfficerId}`)).data.data;
+      return (
+        await api.get(`/accounts/sales-officer-ledger/${selectedOfficerId}`, {
+          params: { session: selectedSession, sessionYear: selectedYear },
+        })
+      ).data.data;
     },
     enabled: !!selectedOfficerId && activeTab === "salesOfficer",
   });
@@ -189,11 +255,19 @@ function LedgerContent() {
     setEntryType(type);
     setEditingEntry(null);
     const count = ledgerEntries.length + 1;
+    const now = new Date();
+    const isCurrentSession =
+      now.getFullYear() === selectedYear &&
+      (selectedSession === "JAN_JUN" ? now.getMonth() <= 5 : now.getMonth() >= 6);
+    const defaultDate = isCurrentSession
+      ? now.toISOString().split("T")[0]
+      : `${selectedYear}-${selectedSession === "JAN_JUN" ? "01-01" : "07-01"}`;
+
     setFormData({
-      date: new Date().toISOString().split("T")[0],
+      date: defaultDate,
       invoiceSlNo: String(count),
       amount: "",
-      paymentDate: new Date().toISOString().split("T")[0],
+      paymentDate: defaultDate,
       moneyReceiptNumber: "",
       notes: "",
     });
@@ -215,6 +289,8 @@ function LedgerContent() {
     const payload: any = {
       dealerId: selectedDealerId,
       date: formData.date,
+      session: selectedSession,
+      sessionYear: selectedYear,
       notes: formData.notes,
     };
 
@@ -292,65 +368,98 @@ function LedgerContent() {
         {/* =================================================================== */}
         {activeTab === "customer" && (
           <div className="space-y-4 print:space-y-0 print:m-0 print:p-0">
-            {/* Dealer Select Toolbar */}
-            <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row gap-4 items-start md:items-center justify-between print:hidden">
-              <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center w-full md:w-auto">
-                <div className="w-full sm:w-80">
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-                    Select Dealer / Customer
-                  </label>
-                  <select
-                    value={selectedDealerId}
-                    onChange={(e) => setSelectedDealerId(e.target.value)}
-                    className="w-full text-sm font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500"
-                  >
-                    {dealers?.map((d: any) => (
-                      <option key={d._id} value={d._id}>
-                        {d.dealerCode} - {d.businessName} ({d.address})
-                      </option>
-                    ))}
-                  </select>
+            {/* Customer Ledger Filter Bar */}
+            <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs print:hidden">
+              <div className="flex flex-col xl:flex-row xl:items-end gap-4">
+                <div className="grid flex-1 grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                  <LedgerFilterField label="Dealer / Customer" className="lg:col-span-2">
+                    <select
+                      value={selectedDealerId}
+                      onChange={(e) => setSelectedDealerId(e.target.value)}
+                      className={filterControlClass}
+                    >
+                      {dealers?.map((d: any) => (
+                        <option key={d._id} value={d._id}>
+                          {d.dealerCode} - {d.businessName}
+                        </option>
+                      ))}
+                    </select>
+                  </LedgerFilterField>
+
+                  <LedgerFilterField label="Territory" className="lg:col-span-2">
+                    <select
+                      value={territoryFilter}
+                      onChange={(e) => setTerritoryFilter(e.target.value)}
+                      className={filterControlClass}
+                    >
+                      <option value="">All Territories</option>
+                      {territories?.map((territory: any) => (
+                        <option key={territory._id} value={territory._id}>
+                          {territory.name} ({territory.region})
+                        </option>
+                      ))}
+                    </select>
+                  </LedgerFilterField>
+
+                  <LedgerFilterField label="Session / সেশন">
+                    <select
+                      value={selectedSession}
+                      onChange={(e) => setSelectedSession(e.target.value as LedgerSession)}
+                      className={filterControlClass}
+                    >
+                      <option value="JAN_JUN">January - June</option>
+                      <option value="JUL_DEC">July - December</option>
+                    </select>
+                  </LedgerFilterField>
+
+                  <LedgerFilterField label="Year">
+                    <select
+                      value={selectedYear}
+                      onChange={(e) => setSelectedYear(Number(e.target.value))}
+                      className={filterControlClass}
+                    >
+                      {LEDGER_YEARS.map((year) => (
+                        <option key={year} value={year}>
+                          {year}
+                        </option>
+                      ))}
+                    </select>
+                  </LedgerFilterField>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-                    Period Note / সেশন
-                  </label>
-                  <input
-                    type="text"
-                    value={periodNote}
-                    onChange={(e) => setPeriodNote(e.target.value)}
-                    placeholder="e.g. পীরগাছা - জুলাই / ডিসেম্বর - ২০২৪"
-                    className="text-xs font-semibold px-3 py-2 border border-slate-300 rounded-lg w-full sm:w-64 bg-slate-50"
-                  />
-                </div>
+                {isAdmin && (
+                  <div className="flex flex-wrap gap-2 xl:border-l xl:border-slate-200 xl:pl-4">
+                    <button
+                      onClick={() => handleOpenAddModal("INVOICE")}
+                      className="h-10 px-3 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      + Invoice
+                    </button>
+                    <button
+                      onClick={() => handleOpenAddModal("PAYMENT")}
+                      className="h-10 px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      + Payment
+                    </button>
+                    <button
+                      onClick={() => handleOpenAddModal("BONUS")}
+                      className="h-10 px-3 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-xs flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      + Bonus
+                    </button>
+                    <button
+                      onClick={() => handleOpenAddModal("RETURN")}
+                      className="h-10 px-3 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      + Return
+                    </button>
+                  </div>
+                )}
               </div>
-
-              {isAdmin && (
-                <div className="flex flex-wrap gap-2 w-full md:w-auto justify-end">
-                  <button
-                    onClick={() => handleOpenAddModal("INVOICE")}
-                    className="px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs flex items-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    + Add Invoice
-                  </button>
-                  <button
-                    onClick={() => handleOpenAddModal("PAYMENT")}
-                    className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs flex items-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    + Add Payment
-                  </button>
-                  <button
-                    onClick={() => handleOpenAddModal("BONUS")}
-                    className="px-3 py-1.5 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-xs flex items-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    + Add Bonus
-                  </button>
-                </div>
-              )}
             </div>
 
             {/* Authentic Customer Ledger Sheet (Matches Image 1) */}
@@ -358,7 +467,7 @@ function LedgerContent() {
               {/* Top Handwritten Note Banner */}
               <div className="flex justify-center mb-2">
                 <span className="bg-amber-100 text-amber-950 font-bold px-6 py-1 rounded text-sm sm:text-base border border-amber-300 shadow-2xs font-serif">
-                  {periodNote}
+                  {periodLabel}
                 </span>
               </div>
 
@@ -417,7 +526,7 @@ function LedgerContent() {
                 </div>
               ) : (
                 <div className="overflow-x-auto mt-4">
-                  <table className="w-full text-xs border-collapse border border-slate-700 min-w-[780px]">
+                  <table className="w-full text-xs border-collapse border border-slate-700 min-w-[900px]">
                     {/* Top Multi-Header */}
                     <thead>
                       <tr className="bg-slate-100 text-slate-900 font-bold border-b border-slate-700">
@@ -427,8 +536,11 @@ function LedgerContent() {
                         <th colSpan={2} className="py-2 px-3 text-center border-r border-slate-700 uppercase tracking-wider">
                           PAYMENT
                         </th>
-                        <th className="py-2 px-3 text-center uppercase tracking-wider">
+                        <th className="py-2 px-3 text-center border-r border-slate-400 uppercase tracking-wider">
                           Bonus
+                        </th>
+                        <th className="py-2 px-3 text-center uppercase tracking-wider">
+                          Return
                         </th>
                         {isAdmin && (
                           <th className="py-2 px-2 text-center w-12 border-l border-slate-700 print:hidden">
@@ -447,6 +559,9 @@ function LedgerContent() {
                         <th className="py-2 px-3 text-right border-r border-slate-700 w-32">Amount</th>
 
                         {/* Bonus Side */}
+                        <th className="py-2 px-3 text-right border-r border-slate-400 w-28">Amount</th>
+
+                        {/* Return Side */}
                         <th className="py-2 px-3 text-right w-28">Amount</th>
 
                         {isAdmin && <th className="py-2 px-2 border-l border-slate-700 print:hidden"></th>}
@@ -456,8 +571,8 @@ function LedgerContent() {
                     <tbody className="divide-y divide-slate-300 font-mono">
                       {ledgerEntries.length === 0 ? (
                         <tr>
-                          <td colSpan={isAdmin ? 7 : 6} className="py-8 text-center text-slate-400 font-sans">
-                            No ledger transactions recorded yet. Add an invoice or payment above.
+                          <td colSpan={isAdmin ? 8 : 7} className="py-8 text-center text-slate-400 font-sans">
+                            No ledger transactions recorded yet. Add an invoice, payment, bonus, or return above.
                           </td>
                         </tr>
                       ) : (
@@ -465,6 +580,7 @@ function LedgerContent() {
                           const isInvoice = (row.debit || 0) > 0;
                           const isPayment = (row.credit || 0) > 0;
                           const isBonus = (row.bonusAmount || 0) > 0;
+                          const isReturn = (row.returnAmount || 0) > 0;
 
                           return (
                             <tr key={row._id} className="hover:bg-slate-50/70">
@@ -488,8 +604,13 @@ function LedgerContent() {
                               </td>
 
                               {/* Bonus Side */}
-                              <td className="py-1.5 px-3 text-right font-bold text-amber-800">
+                              <td className="py-1.5 px-3 text-right font-bold text-amber-800 border-r border-slate-400">
                                 {isBonus ? (row.bonusAmount).toLocaleString() : ""}
+                              </td>
+
+                              {/* Return Side */}
+                              <td className="py-1.5 px-3 text-right font-bold text-rose-800">
+                                {isReturn ? (row.returnAmount).toLocaleString() : ""}
                               </td>
 
                               {isAdmin && (
@@ -529,8 +650,11 @@ function LedgerContent() {
                         <td className="py-2 px-3 text-right border-r border-slate-700 font-mono text-emerald-800 text-sm">
                           {(ledgerSummary.totalPaid || 0).toLocaleString()}
                         </td>
-                        <td className="py-2 px-3 text-right font-mono text-amber-900 text-sm">
+                        <td className="py-2 px-3 text-right border-r border-slate-400 font-mono text-amber-900 text-sm">
                           {(ledgerSummary.totalBonus || 0).toLocaleString()}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-rose-900 text-sm">
+                          {(ledgerSummary.totalReturn || 0).toLocaleString()}
                         </td>
                         {isAdmin && <td className="border-l border-slate-700 print:hidden"></td>}
                       </tr>
@@ -546,7 +670,10 @@ function LedgerContent() {
                         <td colSpan={2} className="py-2.5 px-3 text-center border-r border-slate-700 font-mono text-base font-black text-rose-900">
                           {(ledgerSummary.closingBalance || 0).toLocaleString()} ৳
                         </td>
-                        <td className="py-2.5 px-3 text-center font-mono">
+                        <td className="py-2.5 px-3 text-center border-r border-slate-400 font-mono">
+                          0
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono text-rose-900">
                           0
                         </td>
                         {isAdmin && <td className="border-l border-slate-700 print:hidden"></td>}
@@ -577,27 +704,58 @@ function LedgerContent() {
         {/* =================================================================== */}
         {activeTab === "salesOfficer" && (
           <div className="space-y-4 print:space-y-0 print:m-0 print:p-0">
-            {/* Sales Officer Select Toolbar */}
-            <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between print:hidden">
-              <div className="w-full sm:w-80">
-                <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-                  Select Sales Officer
-                </label>
-                <select
-                  value={selectedOfficerId}
-                  onChange={(e) => setSelectedOfficerId(e.target.value)}
-                  className="w-full text-sm font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-emerald-500"
-                >
-                  {salesOfficers?.map((so: any) => (
-                    <option key={so._id} value={so._id}>
-                      {so.officerCode} - {so.name} (Area: {so.territory?.name || "N/A"})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {/* Sales Officer Ledger Filter Bar */}
+            <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs print:hidden">
+              <div className="flex flex-col lg:flex-row lg:items-end gap-4">
+                <div className="grid flex-1 grid-cols-1 sm:grid-cols-3 gap-3">
+                  <LedgerFilterField label="Sales Officer" className="sm:col-span-1">
+                    <select
+                      value={selectedOfficerId}
+                      onChange={(e) => setSelectedOfficerId(e.target.value)}
+                      className={filterControlClass}
+                    >
+                      {salesOfficers?.map((so: any) => (
+                        <option key={so._id} value={so._id}>
+                          {so.officerCode} - {so.name} ({so.territory?.name || "N/A"})
+                        </option>
+                      ))}
+                    </select>
+                  </LedgerFilterField>
 
-              <div className="text-xs text-slate-500">
-                Dealers in Territory: <strong className="text-slate-900">{officerLedgerData?.rows?.length || 0}</strong>
+                  <LedgerFilterField label="Session">
+                    <select
+                      value={selectedSession}
+                      onChange={(e) => setSelectedSession(e.target.value as LedgerSession)}
+                      className={filterControlClass}
+                    >
+                      <option value="JAN_JUN">January - June</option>
+                      <option value="JUL_DEC">July - December</option>
+                    </select>
+                  </LedgerFilterField>
+
+                  <LedgerFilterField label="Year">
+                    <select
+                      value={selectedYear}
+                      onChange={(e) => setSelectedYear(Number(e.target.value))}
+                      className={filterControlClass}
+                    >
+                      {LEDGER_YEARS.map((year) => (
+                        <option key={year} value={year}>
+                          {year}
+                        </option>
+                      ))}
+                    </select>
+                  </LedgerFilterField>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 lg:border-l lg:border-slate-200 lg:pl-4 text-xs text-slate-500">
+                  <span className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                    {periodLabel}
+                  </span>
+                  <span>
+                    Dealers: <strong className="text-slate-900">{officerLedgerData?.rows?.length || 0}</strong>
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -798,6 +956,9 @@ function LedgerContent() {
               <span className="text-[10px] uppercase font-bold text-slate-400 block">Customer</span>
               <strong className="text-slate-900 text-sm">{currentDealer?.businessName}</strong>
               <span className="text-slate-500 text-xs block">Code: {currentDealer?.dealerCode}</span>
+              <span className="text-emerald-700 text-xs font-bold block">
+                Session: {sessionLabel(selectedSession)} - {selectedYear}
+              </span>
             </div>
 
             {/* Entry Type Selector */}

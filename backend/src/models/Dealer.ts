@@ -1,5 +1,12 @@
 import mongoose, { Schema, Document } from "mongoose";
 
+export interface IDealerSessionBalance {
+  year: number;
+  session: "JAN_JUN" | "JUL_DEC";
+  openingBalance: number;
+  currentBalance: number;
+}
+
 export interface IDealer extends Document {
   dealerCode: string;
   businessName: string;
@@ -14,6 +21,8 @@ export interface IDealer extends Document {
   monthlyCollectionPercentage?: number;
   currentBalance: number; // positive = dealer owes us money
   openingBalance: number;
+  /** Independent half-year ledgers for this dealer. */
+  sessionBalances: IDealerSessionBalance[];
   status: "Active" | "Inactive" | "Blacklisted";
   tradeLicenseNumber?: string;
   nidNumber?: string;
@@ -37,6 +46,20 @@ const dealerSchema = new Schema<IDealer>(
     monthlyCollectionPercentage: { type: Number, default: 25 },
     currentBalance: { type: Number, default: 0 },
     openingBalance: { type: Number, default: 0 },
+    sessionBalances: {
+      type: [
+        new Schema<IDealerSessionBalance>(
+          {
+            year: { type: Number, required: true },
+            session: { type: String, enum: ["JAN_JUN", "JUL_DEC"], required: true },
+            openingBalance: { type: Number, default: 0 },
+            currentBalance: { type: Number, default: 0 },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     status: {
       type: String,
       enum: ["Active", "Inactive", "Blacklisted"],

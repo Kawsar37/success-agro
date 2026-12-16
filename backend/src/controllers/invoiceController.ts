@@ -12,6 +12,7 @@ import { ApiResponse } from "../utils/apiResponse.js";
 import { generateSequentialId } from "../utils/idGenerator.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
 import { createNotification } from "../models/Notification.js";
+import { applyDealerSessionDelta, resolveLedgerSession, withSessionMetadata } from "../utils/sessionUtils.js";
 
 export const getInvoices = async (
   req: AuthRequest,
@@ -89,10 +90,20 @@ export const createInvoice = async (
       otherCharges = 0,
       notes,
       dueDate,
+      invoiceDate,
+      session: requestedSession,
+      sessionYear: requestedSessionYear,
     } = req.body;
 
     const dealer = await Dealer.findById(dealerId);
     if (!dealer) throw new ApiError(404, "Dealer not found");
+
+    const invoiceDateValue = invoiceDate ? new Date(invoiceDate) : new Date();
+    const { session, year: sessionYear } = resolveLedgerSession(
+      invoiceDateValue,
+      requestedSession,
+      requestedSessionYear
+    );
 
     const warehouse = await Warehouse.findById(warehouseId);
     if (!warehouse) throw new ApiError(404, "Warehouse not found");
@@ -155,6 +166,9 @@ export const createInvoice = async (
       paidAmount: 0,
       dueAmount: grandTotal,
       paymentStatus: "UNPAID",
+      invoiceDate: invoiceDateValue,
+      session,
+      sessionYear,
       dueDate: dueDate || new Date(Date.now() + 15 * 24 * 60 * 60 * 1000), // 15 days credit by default
       notes,
       createdBy: req.user?._id,
@@ -192,24 +206,30 @@ export const createInvoice = async (
       });
     }
 
-    // Update dealer balance & record ledger entry (debit dealer)
-    const newDealerBalance = dealer.currentBalance + grandTotal;
-    dealer.currentBalance = newDealerBalance;
+    // Debit only the selected session's dealer ledger
+    const newDealerBalance = applyDealerSessionDelta(dealer, session, sessionYear, grandTotal);
     await dealer.save();
 
-    await LedgerEntry.create({
-      entityType: "DEALER",
-      dealer: dealer._id,
-      transactionType: "INVOICE",
-      referenceNumber: invoice.invoiceNumber,
-      referenceId: (invoice._id as any).toString(),
-      date: invoice.invoiceDate,
-      description: `Sales Invoice #${invoice.invoiceNumber} (${warehouse.name})`,
-      debit: grandTotal,
-      credit: 0,
-      runningBalance: newDealerBalance,
-      createdBy: req.user?._id,
-    });
+    await LedgerEntry.create(
+      withSessionMetadata(
+        {
+          entityType: "DEALER",
+          dealer: dealer._id,
+          transactionType: "INVOICE",
+          referenceNumber: invoice.invoiceNumber,
+          referenceId: (invoice._id as any).toString(),
+          date: invoice.invoiceDate,
+          description: `Sales Invoice #${invoice.invoiceNumber} (${warehouse.name})`,
+          debit: grandTotal,
+          credit: 0,
+          runningBalance: newDealerBalance,
+          createdBy: req.user?._id,
+        },
+        invoice.invoiceDate,
+        session,
+        sessionYear
+      )
+    );
 
     // Mark sales order as CONVERTED if linked
     if (salesOrderId) {

@@ -5,6 +5,14 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import app from "../src/app.js";
 import { seedDatabase } from "../src/seeds/seed.js";
 import { InventoryBalance } from "../src/models/Inventory.js";
+import { User } from "../src/models/User.js";
+import { Territory } from "../src/models/Territory.js";
+import { SalesOfficer } from "../src/models/SalesOfficer.js";
+import { Dealer } from "../src/models/Dealer.js";
+import { ProductCategory, UnitOfMeasurement } from "../src/models/ProductMeta.js";
+import { Product } from "../src/models/Product.js";
+import { Warehouse } from "../src/models/WarehouseAndSupplier.js";
+import { Account } from "../src/models/FinancialAccounts.js";
 
 let mongod: MongoMemoryServer;
 let adminToken = "";
@@ -15,6 +23,98 @@ beforeAll(async () => {
   const uri = mongod.getUri();
   await mongoose.connect(uri);
   await seedDatabase();
+
+  // Seed the minimum operational data expected by the integration scenarios
+  const territory = await Territory.create({
+    name: "Bogura Central",
+    region: "Rajshahi",
+    district: "Bogura",
+  });
+
+  const soUser = await User.create({
+    name: "Bogura Sales Officer",
+    email: "so.bogura@successagro.com",
+    phone: "01711111111",
+    password: "password123",
+    role: "SalesOfficer",
+    isActive: true,
+  });
+
+  const officer = await SalesOfficer.create({
+    user: soUser._id,
+    officerCode: "SO-BOG",
+    name: soUser.name,
+    phone: soUser.phone,
+    territory: territory._id,
+    isActive: true,
+  });
+
+  soUser.salesOfficerProfile = officer._id as any;
+  await soUser.save();
+
+  await Dealer.create({
+    dealerCode: "DLR-9001",
+    businessName: "Bogura Test Dealer",
+    proprietorName: "Test Proprietor",
+    phone: "01712345678",
+    address: "Bogura Sadar, Bogura",
+    territory: territory._id,
+    assignedSalesOfficer: officer._id,
+    creditLimit: 500000,
+    openingBalance: 50000,
+    currentBalance: 50000,
+    sessionBalances: [
+      {
+        year: new Date().getFullYear(),
+        session: "JAN_JUN",
+        openingBalance: 50000,
+        currentBalance: 50000,
+      },
+      {
+        year: new Date().getFullYear(),
+        session: "JUL_DEC",
+        openingBalance: 0,
+        currentBalance: 0,
+      },
+    ],
+  });
+
+  const category = await ProductCategory.create({ name: "Fertilizer" });
+  const unit = await UnitOfMeasurement.create({
+    name: "Kilogram",
+    symbol: "kg",
+    baseType: "weight",
+  });
+  await Product.create({
+    productCode: "PROD-TEST-001",
+    name: "Test Fertilizer",
+    category: category._id,
+    unit: unit._id,
+    packSize: "1 kg",
+    cartonSize: 20,
+    tradePrice: 100,
+    mrp: 120,
+  });
+
+  await Warehouse.create({
+    code: "WH-TEST-001",
+    name: "Central Warehouse",
+    location: "Bogura",
+    type: "Central",
+  });
+
+  await Account.create({
+    name: "Petty Cash",
+    type: "Cash",
+    currentBalance: 100000,
+    openingBalance: 100000,
+  });
+  await Account.create({
+    name: "Islami Bank Current A/C",
+    type: "Bank",
+    currentBalance: 100000,
+    openingBalance: 100000,
+  });
 
   // Login Admin
   const adminRes = await request(app)
@@ -293,7 +393,12 @@ describe("Success Agro ERP - Manual Cash, Bank & Dealer Collections Controls", (
       .get("/api/v1/master-data/dealers")
       .set("Authorization", `Bearer ${adminToken}`);
     const dealer = dealersRes.body.data[0];
-    const initialDealerDue = dealer.currentBalance;
+    const initialJanJunBalance = dealer.sessionBalances.find(
+      (balance: any) => balance.session === "JAN_JUN"
+    ).currentBalance;
+    const initialJulDecBalance = dealer.sessionBalances.find(
+      (balance: any) => balance.session === "JUL_DEC"
+    ).currentBalance;
 
     const accountsRes = await request(app)
       .get("/api/v1/accounts/accounts")
@@ -309,17 +414,29 @@ describe("Success Agro ERP - Manual Cash, Bank & Dealer Collections Controls", (
         accountId: account._id,
         amount: 15000,
         paymentMethod: "Cash",
+        session: "JAN_JUN",
+        sessionYear: new Date().getFullYear(),
         remarks: "Manual counter collection",
       });
 
     expect(colRes.status).toBe(201);
     expect(colRes.body.data.collectionNumber).toMatch(/^COL-\d{4}-\d{5}$/);
 
-    // Verify dealer due was reduced by 15,000
+    // Verify only the selected session's dealer due was reduced by 15,000
     const updatedDealerRes = await request(app)
       .get(`/api/v1/master-data/dealers/${dealer._id}`)
       .set("Authorization", `Bearer ${adminToken}`);
-    expect(updatedDealerRes.body.data.currentBalance).toBe(initialDealerDue - 15000);
+    const updatedDealer = updatedDealerRes.body.data;
+    const updatedJanJunBalance = updatedDealer.sessionBalances.find(
+      (balance: any) => balance.session === "JAN_JUN"
+    );
+    const updatedJulDecBalance = updatedDealer.sessionBalances.find(
+      (balance: any) => balance.session === "JUL_DEC"
+    );
+
+    expect(updatedJanJunBalance.currentBalance).toBe(initialJanJunBalance - 15000);
+    expect(updatedJulDecBalance.currentBalance).toBe(initialJulDecBalance);
+    expect(updatedDealer.currentBalance).toBe(initialJanJunBalance - 15000);
 
     // Verify account balance increased by 15,000
     const updatedAccsRes = await request(app)
@@ -378,6 +495,8 @@ describe("Success Agro ERP - Sales Officer Collection & Bank Deposit with Admin 
         paymentMethod: "BankTransfer",
         moneyReceiptNumber: "MR-8821",
         depositSlipNumber: "DEP-SLIP-4019",
+        session: "JUL_DEC",
+        sessionYear: new Date().getFullYear(),
         depositDate: "2026-10-17",
         remarks: "Collected payment for winter batch, deposited to Islami Bank",
       });
@@ -415,7 +534,12 @@ describe("Success Agro ERP - Sales Officer Collection & Bank Deposit with Admin 
     const dealerBefore = await request(app)
       .get(`/api/v1/master-data/dealers/${soDealerId}`)
       .set("Authorization", `Bearer ${adminToken}`);
-    const dueBefore = dealerBefore.body.data.currentBalance;
+    const julDecBefore = dealerBefore.body.data.sessionBalances.find(
+      (balance: any) => balance.session === "JUL_DEC"
+    ).currentBalance;
+    const janJunBefore = dealerBefore.body.data.sessionBalances.find(
+      (balance: any) => balance.session === "JAN_JUN"
+    ).currentBalance;
 
     const res = await request(app)
       .patch(`/api/v1/accounts/collections/${pendingCollectionId}/approve`)
@@ -424,11 +548,20 @@ describe("Success Agro ERP - Sales Officer Collection & Bank Deposit with Admin 
     expect(res.status).toBe(200);
     expect(res.body.data.status).toBe("Approved");
 
-    // Verify dealer balance is now reduced by 15000
+    // Verify only the selected session's dealer balance is reduced by 15000
     const dealerAfter = await request(app)
       .get(`/api/v1/master-data/dealers/${soDealerId}`)
       .set("Authorization", `Bearer ${adminToken}`);
-    expect(dealerAfter.body.data.currentBalance).toBe(dueBefore - 15000);
+    const julDecAfter = dealerAfter.body.data.sessionBalances.find(
+      (balance: any) => balance.session === "JUL_DEC"
+    );
+    const janJunAfter = dealerAfter.body.data.sessionBalances.find(
+      (balance: any) => balance.session === "JAN_JUN"
+    );
+
+    expect(julDecAfter.currentBalance).toBe(julDecBefore - 15000);
+    expect(janJunAfter.currentBalance).toBe(janJunBefore);
+    expect(dealerAfter.body.data.currentBalance).toBe(julDecBefore - 15000);
 
     // Verify Dealer General Ledger has the M.R. entry
     const ledgerRes = await request(app)
@@ -439,6 +572,7 @@ describe("Success Agro ERP - Sales Officer Collection & Bank Deposit with Admin 
     );
     expect(matchingEntry).toBeDefined();
     expect(matchingEntry.credit).toBe(15000);
+    expect(matchingEntry.session).toBe("JUL_DEC");
   });
 });
 
@@ -745,6 +879,111 @@ describe("Success Agro ERP - Dealer General Ledger (Customer Ledger Khata & Exce
         invoiceAmount: 5000,
       });
     expect(postRes.status).toBe(403);
+  });
+});
+
+describe("Success Agro ERP - Independent Half-Year Ledger Sessions & Territories", () => {
+  const sessionYear = new Date().getFullYear();
+  let territoryId = "";
+  let sessionDealerId = "";
+
+  it("creates a territory and assigns a new dealer to it with independent session openings", async () => {
+    const territoryRes = await request(app)
+      .post("/api/v1/master-data/territories")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        name: "Session Test Territory",
+        region: "Rajshahi",
+        district: "Naogaon",
+      });
+    expect(territoryRes.status).toBe(201);
+    territoryId = territoryRes.body.data._id;
+
+    const dealerRes = await request(app)
+      .post("/api/v1/master-data/dealers")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        dealerCode: "DLR-SESSION-001",
+        businessName: "Session Test Dealer",
+        proprietorName: "Session Test Owner",
+        phone: "01755555555",
+        address: "Naogaon Sadar",
+        territory: territoryId,
+        creditLimit: 200000,
+        sessionYear,
+        janJunOpeningBalance: 10000,
+        julDecOpeningBalance: 2000,
+      });
+    expect(dealerRes.status).toBe(201);
+    sessionDealerId = dealerRes.body.data._id;
+
+    const balances = dealerRes.body.data.sessionBalances;
+    expect(balances.find((b: any) => b.session === "JAN_JUN").currentBalance).toBe(10000);
+    expect(balances.find((b: any) => b.session === "JUL_DEC").currentBalance).toBe(2000);
+
+    const filteredRes = await request(app)
+      .get(`/api/v1/master-data/dealers?territory=${territoryId}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(filteredRes.status).toBe(200);
+    expect(filteredRes.body.data.length).toBe(1);
+    expect(filteredRes.body.data[0]._id).toBe(sessionDealerId);
+  });
+
+  it("posts manual ledger input only to the selected half-year session", async () => {
+    const janJunRes = await request(app)
+      .post("/api/v1/accounts/dealer-ledger")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        dealerId: sessionDealerId,
+        date: `${sessionYear}-03-15`,
+        session: "JAN_JUN",
+        sessionYear,
+        invoiceNumber: "SESSION-JJ-001",
+        invoiceAmount: 5000,
+      });
+    expect(janJunRes.status).toBe(201);
+    expect(janJunRes.body.data.session).toBe("JAN_JUN");
+
+    const julDecRes = await request(app)
+      .post("/api/v1/accounts/dealer-ledger")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        dealerId: sessionDealerId,
+        date: `${sessionYear}-09-15`,
+        session: "JUL_DEC",
+        sessionYear,
+        invoiceNumber: "SESSION-JD-001",
+        invoiceAmount: 7000,
+      });
+    expect(julDecRes.status).toBe(201);
+    expect(julDecRes.body.data.session).toBe("JUL_DEC");
+
+    const janJunLedger = await request(app)
+      .get(`/api/v1/accounts/dealer-ledger/${sessionDealerId}`)
+      .query({ session: "JAN_JUN", sessionYear })
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(janJunLedger.status).toBe(200);
+    expect(janJunLedger.body.data.entries).toHaveLength(1);
+    expect(janJunLedger.body.data.entries[0].invoiceNumber).toBe("SESSION-JJ-001");
+    expect(janJunLedger.body.data.summary.closingBalance).toBe(15000);
+
+    const julDecLedger = await request(app)
+      .get(`/api/v1/accounts/dealer-ledger/${sessionDealerId}`)
+      .query({ session: "JUL_DEC", sessionYear })
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(julDecLedger.status).toBe(200);
+    expect(julDecLedger.body.data.entries).toHaveLength(1);
+    expect(julDecLedger.body.data.entries[0].invoiceNumber).toBe("SESSION-JD-001");
+    expect(julDecLedger.body.data.summary.closingBalance).toBe(9000);
+
+    const summary = await request(app)
+      .get("/api/v1/accounts/dealers-ledger-summary")
+      .query({ territoryId, session: "JAN_JUN", sessionYear })
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(summary.status).toBe(200);
+    expect(summary.body.data).toHaveLength(1);
+    expect(summary.body.data[0].currentBalance).toBe(15000);
+    expect(summary.body.data[0].openingBalance).toBe(10000);
   });
 });
 

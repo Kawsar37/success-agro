@@ -14,6 +14,7 @@ import { ApiResponse } from "../utils/apiResponse.js";
 import { AuthRequest } from "../middlewares/auth.js";
 import { generateSimpleId } from "../utils/idGenerator.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
+import { ensureDealerSessionBalance } from "../utils/sessionUtils.js";
 
 // ======================== TERRITORIES ========================
 export const getTerritories = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
@@ -66,6 +67,26 @@ export const createSalesOfficer = async (req: AuthRequest, res: Response, next: 
 };
 
 // ======================== DEALERS ========================
+
+const validateTerritory = async (territoryId: any): Promise<void> => {
+  const territory = await Territory.findById(territoryId);
+  if (!territory) {
+    throw new ApiError(404, "Selected territory does not exist");
+  }
+  if (territory.isActive === false) {
+    throw new ApiError(400, "Selected territory is inactive");
+  }
+};
+
+const buildInitialSessionBalances = (
+  year: number,
+  janJunOpening: number,
+  julDecOpening: number
+) => [
+  { year, session: "JAN_JUN" as const, openingBalance: janJunOpening, currentBalance: janJunOpening },
+  { year, session: "JUL_DEC" as const, openingBalance: julDecOpening, currentBalance: julDecOpening },
+];
+
 export const getDealers = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
     const query: any = {};
@@ -123,6 +144,9 @@ export const createDealer = async (req: AuthRequest, res: Response, next: NextFu
       openingBalance = 0,
       dealerCode: customCode,
       status = "Active",
+      sessionYear,
+      janJunOpeningBalance,
+      julDecOpeningBalance,
     } = req.body;
 
     if (!businessName || !proprietorName || !phone || !address) {
@@ -141,9 +165,20 @@ export const createDealer = async (req: AuthRequest, res: Response, next: NextFu
       }
     }
 
+    await validateTerritory(resolvedTerritory);
+
     const dealerCode = customCode || (await generateSimpleId("DLR", "dealer"));
     const numOpening = Number(openingBalance) || 0;
     const numCredit = Number(creditLimit) || 0;
+    const activeSessionYear = Number(sessionYear) || new Date().getFullYear();
+    const janOpening =
+      janJunOpeningBalance !== undefined && janJunOpeningBalance !== ""
+        ? Math.max(0, Number(janJunOpeningBalance) || 0)
+        : numOpening;
+    const julOpening =
+      julDecOpeningBalance !== undefined && julDecOpeningBalance !== ""
+        ? Math.max(0, Number(julDecOpeningBalance) || 0)
+        : 0;
 
     const dealer = await Dealer.create({
       ...req.body,
@@ -156,7 +191,8 @@ export const createDealer = async (req: AuthRequest, res: Response, next: NextFu
       assignedSalesOfficer: assignedSalesOfficer || undefined,
       creditLimit: numCredit,
       openingBalance: numOpening,
-      currentBalance: numOpening,
+      currentBalance: janOpening,
+      sessionBalances: buildInitialSessionBalances(activeSessionYear, janOpening, julOpening),
       status,
     });
 
@@ -182,11 +218,98 @@ export const createDealer = async (req: AuthRequest, res: Response, next: NextFu
 
 export const updateDealer = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const dealer = await Dealer.findByIdAndUpdate(req.params.id, req.body, { new: true })
+    const dealer = await Dealer.findById(req.params.id);
+    if (!dealer) throw new ApiError(404, "Dealer not found");
+
+    const {
+      businessName,
+      proprietorName,
+      phone,
+      secondaryPhone,
+      email,
+      address,
+      territory,
+      assignedSalesOfficer,
+      creditLimit,
+      monthlyCollectionPercentage,
+      status,
+      tradeLicenseNumber,
+      nidNumber,
+      securityChequeDetails,
+      janJunOpeningBalance,
+      julDecOpeningBalance,
+    } = req.body;
+
+    if (businessName !== undefined) dealer.businessName = businessName;
+    if (proprietorName !== undefined) dealer.proprietorName = proprietorName;
+    if (phone !== undefined) dealer.phone = phone;
+    if (secondaryPhone !== undefined) dealer.secondaryPhone = secondaryPhone;
+    if (email !== undefined) dealer.email = email;
+    if (address !== undefined) dealer.address = address;
+    if (creditLimit !== undefined) dealer.creditLimit = Number(creditLimit) || 0;
+    if (monthlyCollectionPercentage !== undefined) {
+      dealer.monthlyCollectionPercentage = Number(monthlyCollectionPercentage) || 0;
+    }
+    if (status !== undefined) dealer.status = status;
+    if (tradeLicenseNumber !== undefined) dealer.tradeLicenseNumber = tradeLicenseNumber;
+    if (nidNumber !== undefined) dealer.nidNumber = nidNumber;
+    if (securityChequeDetails !== undefined) dealer.securityChequeDetails = securityChequeDetails;
+
+    if (territory !== undefined && territory !== "") {
+      await validateTerritory(territory);
+      dealer.territory = territory;
+    }
+
+    const shouldUnassign = req.body.unassignSalesOfficer === true || assignedSalesOfficer === "";
+    if (shouldUnassign) {
+      dealer.assignedSalesOfficer = undefined as any;
+    } else if (assignedSalesOfficer !== undefined && assignedSalesOfficer !== null) {
+      const officer = await SalesOfficer.findById(assignedSalesOfficer);
+      if (!officer) throw new ApiError(404, "Selected sales officer does not exist");
+      dealer.assignedSalesOfficer = assignedSalesOfficer;
+    }
+
+    // Keep half-year ledgers independent when opening balances are edited
+    const sessionYearValue = Number(req.body.sessionYear) || new Date().getFullYear();
+    const requestedSession = req.body.session;
+    const updateSessionOpening = (session: "JAN_JUN" | "JUL_DEC", value: any) => {
+      const balance = ensureDealerSessionBalance(dealer, session, sessionYearValue);
+      const newOpening = Math.max(0, Number(value) || 0);
+      const difference = newOpening - (Number(balance.openingBalance) || 0);
+      balance.openingBalance = newOpening;
+      balance.currentBalance = (Number(balance.currentBalance) || 0) + difference;
+    };
+
+    if (janJunOpeningBalance !== undefined && janJunOpeningBalance !== "") {
+      updateSessionOpening("JAN_JUN", janJunOpeningBalance);
+    }
+    if (julDecOpeningBalance !== undefined && julDecOpeningBalance !== "") {
+      updateSessionOpening("JUL_DEC", julDecOpeningBalance);
+    }
+
+    if (
+      req.body.currentBalance !== undefined &&
+      (requestedSession === "JAN_JUN" || requestedSession === "JUL_DEC")
+    ) {
+      const balance = ensureDealerSessionBalance(dealer, requestedSession, sessionYearValue);
+      balance.currentBalance = Math.max(0, Number(req.body.currentBalance) || 0);
+    }
+
+    if (requestedSession === "JAN_JUN" || requestedSession === "JUL_DEC") {
+      const activeBalance = ensureDealerSessionBalance(dealer, requestedSession, sessionYearValue);
+      dealer.currentBalance = Number(activeBalance.currentBalance) || 0;
+    }
+
+    dealer.markModified?.("sessionBalances");
+    await dealer.save();
+
+    if (shouldUnassign) {
+      await Dealer.updateOne({ _id: dealer._id }, { $unset: { assignedSalesOfficer: "" } });
+    }
+
+    const populated = await Dealer.findById(dealer._id)
       .populate("territory", "name region")
       .populate("assignedSalesOfficer", "officerCode name phone");
-
-    if (!dealer) throw new ApiError(404, "Dealer not found");
 
     await logAuditEvent({
       userId: (req.user?._id as any)?.toString(),
@@ -194,11 +317,11 @@ export const updateDealer = async (req: AuthRequest, res: Response, next: NextFu
       action: "UPDATE_DEALER",
       module: "MASTER_DATA",
       targetId: dealer.dealerCode,
-      details: { businessName: dealer.businessName },
+      details: { businessName: dealer.businessName, territory: dealer.territory },
       ipAddress: req.ip,
     });
 
-    res.status(200).json(ApiResponse.success(dealer, "Dealer updated successfully"));
+    res.status(200).json(ApiResponse.success(populated, "Dealer updated successfully"));
   } catch (error) {
     next(error);
   }

@@ -20,6 +20,8 @@ export interface ISalesOrder extends Document {
   totalAmount: number;
   status: OrderStatus;
   orderDate: Date;
+  session?: "JAN_JUN" | "JUL_DEC";
+  sessionYear?: number;
   deliveryAddress?: string;
   notes?: string;
   rejectionReason?: string;
@@ -56,6 +58,8 @@ const salesOrderSchema = new Schema<ISalesOrder>(
       default: "PENDING",
     },
     orderDate: { type: Date, default: Date.now },
+    session: { type: String, enum: ["JAN_JUN", "JUL_DEC"] },
+    sessionYear: { type: Number },
     deliveryAddress: { type: String },
     notes: { type: String },
     rejectionReason: { type: String },

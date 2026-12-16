@@ -11,6 +11,17 @@ import { ApiResponse } from "../utils/apiResponse.js";
 import { generateSequentialId } from "../utils/idGenerator.js";
 import { logAuditEvent } from "../utils/auditLogger.js";
 import { createNotification } from "../models/Notification.js";
+import {
+  applyDealerSessionDelta,
+  buildSessionEntryFilter,
+  getDealerSessionCurrentBalance,
+  getDealerSessionOpeningBalance,
+  getSessionFromDate,
+  getYearFromDate,
+  resolveLedgerSession,
+  resolveRequestedSession,
+  withSessionMetadata,
+} from "../utils/sessionUtils.js";
 
 export const getAccounts = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -351,6 +362,12 @@ export const recordCollection = async (
 
     const isSalesOfficer = req.user?.role === "SalesOfficer";
     const status = isSalesOfficer ? "Pending" : (req.body.status || "Approved");
+    const collectionDateValue = collectionDate ? new Date(collectionDate) : new Date();
+    const { session, year: sessionYear } = resolveLedgerSession(
+      collectionDateValue,
+      req.body.session,
+      req.body.sessionYear
+    );
 
     const collectionNumber = await generateSequentialId("COL", "collection");
     const collection = await Collection.create({
@@ -361,7 +378,9 @@ export const recordCollection = async (
       account: account._id,
       amount: numAmount,
       paymentMethod,
-      collectionDate: collectionDate ? new Date(collectionDate) : new Date(),
+      collectionDate: collectionDateValue,
+      session,
+      sessionYear,
       depositDate: depositDate ? new Date(depositDate) : new Date(),
       moneyReceiptNumber: moneyReceiptNumber?.trim(),
       depositSlipNumber: depositSlipNumber?.trim(),
@@ -379,28 +398,34 @@ export const recordCollection = async (
 
     // If Admin created directly with "Approved" status, post to ledger immediately
     if (status === "Approved") {
-      const newDealerBalance = dealer.currentBalance - numAmount;
-      dealer.currentBalance = newDealerBalance;
+      const newDealerBalance = applyDealerSessionDelta(dealer, session, sessionYear, -numAmount);
       await dealer.save();
 
       const mrNo = moneyReceiptNumber?.trim() || collectionNumber;
 
-      await LedgerEntry.create({
-        entityType: "DEALER",
-        dealer: dealer._id,
-        transactionType: "COLLECTION",
-        referenceNumber: collectionNumber,
-        referenceId: (collection._id as any).toString(),
-        moneyReceiptNumber: mrNo,
-        date: collection.collectionDate,
-        paymentDate: collection.depositDate || collection.collectionDate,
-        description: `Payment / Collection M.R. #${mrNo} via ${paymentMethod} into ${account.name}`,
-        debit: 0,
-        credit: numAmount,
-        runningBalance: newDealerBalance,
-        isManual: false,
-        createdBy: req.user?._id,
-      });
+      await LedgerEntry.create(
+        withSessionMetadata(
+          {
+            entityType: "DEALER",
+            dealer: dealer._id,
+            transactionType: "COLLECTION",
+            referenceNumber: collectionNumber,
+            referenceId: (collection._id as any).toString(),
+            moneyReceiptNumber: mrNo,
+            date: collection.collectionDate,
+            paymentDate: collection.depositDate || collection.collectionDate,
+            description: `Payment / Collection M.R. #${mrNo} via ${paymentMethod} into ${account.name}`,
+            debit: 0,
+            credit: numAmount,
+            runningBalance: newDealerBalance,
+            isManual: false,
+            createdBy: req.user?._id,
+          },
+          collection.collectionDate,
+          session,
+          sessionYear
+        )
+      );
 
       account.currentBalance += numAmount;
       await account.save();
@@ -498,29 +523,42 @@ export const approveCollection = async (
     if (!account) throw new ApiError(404, "Target bank/cash account not found");
 
     const amount = collection.amount;
+    const collectionDateValue = collection.collectionDate || new Date();
+    const { session, year: sessionYear } = resolveLedgerSession(
+      collectionDateValue,
+      collection.session,
+      collection.sessionYear
+    );
 
-    // Credit dealer ledger & update balance
-    dealer.currentBalance -= amount;
+    // Credit the selected session's dealer ledger only
+    const newDealerBalance = applyDealerSessionDelta(dealer, session, sessionYear, -amount);
     await dealer.save();
 
     const mrNo = collection.moneyReceiptNumber || collection.receiptNumber || collection.collectionNumber;
 
-    await LedgerEntry.create({
-      entityType: "DEALER",
-      dealer: dealer._id,
-      transactionType: "COLLECTION",
-      referenceNumber: collection.collectionNumber,
-      referenceId: (collection._id as any).toString(),
-      moneyReceiptNumber: mrNo,
-      date: collection.collectionDate || new Date(),
-      paymentDate: collection.depositDate || collection.collectionDate || new Date(),
-      description: `Payment / Collection M.R. #${mrNo} via ${collection.paymentMethod} deposited into ${account.name} (Slip: ${collection.depositSlipNumber || "N/A"})`,
-      debit: 0,
-      credit: amount,
-      runningBalance: dealer.currentBalance,
-      isManual: false,
-      createdBy: req.user?._id,
-    });
+    await LedgerEntry.create(
+      withSessionMetadata(
+        {
+          entityType: "DEALER",
+          dealer: dealer._id,
+          transactionType: "COLLECTION",
+          referenceNumber: collection.collectionNumber,
+          referenceId: (collection._id as any).toString(),
+          moneyReceiptNumber: mrNo,
+          date: collectionDateValue,
+          paymentDate: collection.depositDate || collectionDateValue,
+          description: `Payment / Collection M.R. #${mrNo} via ${collection.paymentMethod} deposited into ${account.name} (Slip: ${collection.depositSlipNumber || "N/A"})`,
+          debit: 0,
+          credit: amount,
+          runningBalance: newDealerBalance,
+          isManual: false,
+          createdBy: req.user?._id,
+        },
+        collectionDateValue,
+        session,
+        sessionYear
+      )
+    );
 
     // Credit company bank account balance
     account.currentBalance += amount;
@@ -666,8 +704,16 @@ export const deleteCollection = async (
 
     // Reverse balances only if it was approved
     if (collection.status === "Approved") {
+      const collectionDateValue = collection.collectionDate || new Date();
+      const { session, year: sessionYear } = resolveLedgerSession(
+        collectionDateValue,
+        collection.session,
+        collection.sessionYear
+      );
+
+      let newDealerBalance = 0;
       if (dealer) {
-        dealer.currentBalance += collection.amount; // Restoring dealer due
+        newDealerBalance = applyDealerSessionDelta(dealer, session, sessionYear, collection.amount);
         await dealer.save();
       }
 
@@ -676,18 +722,25 @@ export const deleteCollection = async (
         await account.save();
       }
 
-      await LedgerEntry.create({
-        entityType: "DEALER",
-        dealer: collection.dealer,
-        transactionType: "ADJUSTMENT",
-        referenceNumber: `REV-${collection.collectionNumber}`,
-        date: new Date(),
-        description: `Reversal / Void of collection ${collection.collectionNumber}`,
-        debit: collection.amount,
-        credit: 0,
-        runningBalance: dealer?.currentBalance || 0,
-        createdBy: req.user?._id,
-      });
+      await LedgerEntry.create(
+        withSessionMetadata(
+          {
+            entityType: "DEALER",
+            dealer: collection.dealer,
+            transactionType: "ADJUSTMENT",
+            referenceNumber: `REV-${collection.collectionNumber}`,
+            date: new Date(),
+            description: `Reversal / Void of collection ${collection.collectionNumber}`,
+            debit: collection.amount,
+            credit: 0,
+            runningBalance: newDealerBalance,
+            createdBy: req.user?._id,
+          },
+          new Date(),
+          session,
+          sessionYear
+        )
+      );
     }
 
     await Collection.findByIdAndDelete(collection._id);
@@ -787,6 +840,11 @@ export const getLedgerEntries = async (
       filter.entityType = "ACCOUNT";
     }
 
+    const { session, year } = resolveRequestedSession(req.query);
+    if (session) {
+      Object.assign(filter, buildSessionEntryFilter(session, year || getYearFromDate(new Date())));
+    }
+
     const entries = await LedgerEntry.find(filter)
       .populate("dealer", "dealerCode businessName proprietorName phone address creditLimit currentBalance")
       .populate("account", "name type")
@@ -808,14 +866,30 @@ export const getDealersLedgerSummary = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const dealers = await Dealer.find()
+    const { session, year: requestedYear } = resolveRequestedSession(req.query);
+    const activeYear = requestedYear || getYearFromDate(new Date());
+
+    const dealerFilter: any = {};
+    if (req.query.territoryId) {
+      dealerFilter.territory = req.query.territoryId;
+    }
+    if (req.query.assignedSalesOfficer) {
+      dealerFilter.assignedSalesOfficer = req.query.assignedSalesOfficer;
+    }
+
+    const dealers = await Dealer.find(dealerFilter)
       .populate("territory", "name code region")
       .populate("assignedSalesOfficer", "name phone officerCode designation")
       .sort({ businessName: 1 });
 
-    // Count ledger entries per dealer
+    // Count ledger entries per dealer for the selected session only
+    const entryMatch: any = { entityType: "DEALER" };
+    if (session) {
+      Object.assign(entryMatch, buildSessionEntryFilter(session, activeYear));
+    }
+
     const stats = await LedgerEntry.aggregate([
-      { $match: { entityType: "DEALER" } },
+      { $match: entryMatch },
       {
         $group: {
           _id: "$dealer",
@@ -856,8 +930,14 @@ export const getDealersLedgerSummary = async (
         assignedSalesOfficer: dealer.assignedSalesOfficer,
         creditLimit: dealer.creditLimit || 0,
         monthlyCollectionPercentage: dealer.monthlyCollectionPercentage || 25,
-        currentBalance: dealer.currentBalance || 0,
-        openingBalance: dealer.openingBalance || 0,
+        currentBalance: session
+          ? getDealerSessionCurrentBalance(dealer, session, activeYear)
+          : dealer.currentBalance || 0,
+        openingBalance: session
+          ? getDealerSessionOpeningBalance(dealer, session, activeYear)
+          : dealer.openingBalance || 0,
+        session: session || null,
+        sessionYear: session ? activeYear : null,
         status: dealer.status,
         entryCount: dStat.entryCount,
         lastEntryDate: dStat.lastEntryDate,
@@ -881,7 +961,9 @@ export const getDealerLedger = async (
 ): Promise<void> => {
   try {
     const { dealerId } = req.params;
-    const { startDate, endDate, period, year } = req.query;
+    const { startDate, endDate } = req.query;
+    const { session, year: requestedYear } = resolveRequestedSession(req.query);
+    const activeYear = requestedYear || getYearFromDate(new Date());
 
     const dealer = await Dealer.findById(dealerId)
       .populate("territory", "name code region")
@@ -891,27 +973,22 @@ export const getDealerLedger = async (
       throw new ApiError(404, "Dealer not found");
     }
 
-    // Determine filter date boundaries
+    // A selected half-year session is the scope. Only fall back to a raw date
+    // range when no session was requested.
     let filterStart: Date | undefined;
     let filterEnd: Date | undefined;
 
-    const queryYear = year ? Number(year) : new Date().getFullYear();
-
-    if (period === "JAN_JUN") {
-      filterStart = new Date(queryYear, 0, 1, 0, 0, 0, 0);
-      filterEnd = new Date(queryYear, 5, 30, 23, 59, 59, 999);
-    } else if (period === "JUL_DEC") {
-      filterStart = new Date(queryYear, 6, 1, 0, 0, 0, 0);
-      filterEnd = new Date(queryYear, 11, 31, 23, 59, 59, 999);
-    } else if (startDate && endDate) {
+    if (!session && startDate && endDate) {
       filterStart = new Date(startDate as string);
       filterEnd = new Date(new Date(endDate as string).setHours(23, 59, 59, 999));
     }
 
-    // Calculate opening balance before filterStart if applicable
-    let calculatedOpeningBalance = dealer.openingBalance || 0;
+    // Each session has its own independent opening balance.
+    let calculatedOpeningBalance = session
+      ? getDealerSessionOpeningBalance(dealer, session, activeYear)
+      : dealer.openingBalance || 0;
 
-    if (filterStart) {
+    if (!session && filterStart) {
       const priorEntries = await LedgerEntry.find({
         entityType: "DEALER",
         dealer: dealer._id,
@@ -927,13 +1004,15 @@ export const getDealerLedger = async (
       }
     }
 
-    // Fetch entries in date range
+    // Fetch entries for the selected session/date range
     const entryFilter: any = {
       entityType: "DEALER",
       dealer: dealer._id,
     };
 
-    if (filterStart || filterEnd) {
+    if (session) {
+      Object.assign(entryFilter, buildSessionEntryFilter(session, activeYear));
+    } else if (filterStart || filterEnd) {
       entryFilter.date = {};
       if (filterStart) entryFilter.date.$gte = filterStart;
       if (filterEnd) entryFilter.date.$lte = filterEnd;
@@ -974,6 +1053,8 @@ export const getDealerLedger = async (
         _id: entry._id,
         slNo: index + 1,
         date: entry.date,
+        session: entry.session || getSessionFromDate(entry.date),
+        sessionYear: entry.sessionYear || getYearFromDate(entry.date),
         invoiceNumber: entry.invoiceNumber || (debit > 0 ? entry.referenceNumber : ""),
         moneyReceiptNumber: entry.moneyReceiptNumber || (credit > 0 ? entry.referenceNumber : ""),
         referenceNumber: entry.referenceNumber,
@@ -1001,6 +1082,8 @@ export const getDealerLedger = async (
     res.status(200).json(
       ApiResponse.success({
         dealer,
+        session: session || null,
+        sessionYear: session ? activeYear : null,
         openingBalance: calculatedOpeningBalance,
         entries: computedEntries,
         summary: {
@@ -1015,7 +1098,9 @@ export const getDealerLedger = async (
           closingBalance,
           creditLimit: dealer.creditLimit || 0,
           monthlyCollectionPercentage: dealer.monthlyCollectionPercentage || 25,
-          currentDue: dealer.currentBalance || 0,
+          currentDue: session
+            ? getDealerSessionCurrentBalance(dealer, session, activeYear)
+            : dealer.currentBalance || 0,
         },
       })
     );
@@ -1045,6 +1130,8 @@ export const addDealerLedgerEntry = async (
       adjustmentAmount,
       returnAmount,
       notes,
+      session: requestedSession,
+      sessionYear: requestedSessionYear,
     } = req.body;
 
     if (!dealerId) {
@@ -1055,6 +1142,13 @@ export const addDealerLedgerEntry = async (
     if (!dealer) {
       throw new ApiError(404, "Dealer not found");
     }
+
+    const entryDate = date ? new Date(date) : new Date();
+    const { session, year: sessionYear } = resolveLedgerSession(
+      entryDate,
+      requestedSession,
+      requestedSessionYear
+    );
 
     const debit = Math.max(0, Number(invoiceAmount) || 0);
     const credit = Math.max(0, Number(paymentAmount) || 0);
@@ -1072,9 +1166,9 @@ export const addDealerLedgerEntry = async (
       refNo = await generateSequentialId("GL", "ledger");
     }
 
-    // Net balance change
+    // Net balance change, isolated to the selected session
     const netChange = debit - credit - bonus - ret;
-    dealer.currentBalance += netChange;
+    const newDealerBalance = applyDealerSessionDelta(dealer, session, sessionYear, netChange);
     await dealer.save();
 
     let autoTxType = transactionType;
@@ -1096,27 +1190,34 @@ export const addDealerLedgerEntry = async (
         ? `Bonus / Incentive #${refNo}`
         : `Product Return #${refNo}`);
 
-    const entry = await LedgerEntry.create({
-      entityType: "DEALER",
-      dealer: dealer._id,
-      transactionType: autoTxType,
-      referenceNumber: refNo,
-      invoiceNumber: invoiceNumber?.trim(),
-      moneyReceiptNumber: moneyReceiptNumber?.trim(),
-      date: date ? new Date(date) : new Date(),
-      paymentDate: paymentDate ? new Date(paymentDate) : credit > 0 ? (date ? new Date(date) : new Date()) : undefined,
-      description: desc,
-      debit,
-      credit,
-      cashInvoiceAmount: cashInv,
-      bonusAmount: bonus,
-      adjustmentAmount: bonus,
-      returnAmount: ret,
-      runningBalance: dealer.currentBalance,
-      isManual: true,
-      notes: notes?.trim(),
-      createdBy: req.user?._id,
-    });
+    const entry = await LedgerEntry.create(
+      withSessionMetadata(
+        {
+          entityType: "DEALER",
+          dealer: dealer._id,
+          transactionType: autoTxType,
+          referenceNumber: refNo,
+          invoiceNumber: invoiceNumber?.trim(),
+          moneyReceiptNumber: moneyReceiptNumber?.trim(),
+          date: entryDate,
+          paymentDate: paymentDate ? new Date(paymentDate) : credit > 0 ? entryDate : undefined,
+          description: desc,
+          debit,
+          credit,
+          cashInvoiceAmount: cashInv,
+          bonusAmount: bonus,
+          adjustmentAmount: bonus,
+          returnAmount: ret,
+          runningBalance: newDealerBalance,
+          isManual: true,
+          notes: notes?.trim(),
+          createdBy: req.user?._id,
+        },
+        entryDate,
+        session,
+        sessionYear
+      )
+    );
 
     await logAuditEvent({
       userId: (req.user?._id as any)?.toString(),
@@ -1124,7 +1225,7 @@ export const addDealerLedgerEntry = async (
       action: "CREATE_DEALER_LEDGER_ENTRY",
       entity: "LedgerEntry",
       entityId: (entry._id as any).toString(),
-      details: `Added General Ledger entry for dealer ${dealer.businessName}: Debit=${debit}, Credit=${credit}, Bonus=${bonus}, Ret=${ret}, NewBalance=${dealer.currentBalance}`,
+      details: `Added ${session}/${sessionYear} General Ledger entry for dealer ${dealer.businessName}: Debit=${debit}, Credit=${credit}, Bonus=${bonus}, Ret=${ret}, NewBalance=${newDealerBalance}`,
     });
 
     res.status(201).json(ApiResponse.success(entry, "Customer ledger entry recorded successfully"));
@@ -1154,6 +1255,8 @@ export const updateDealerLedgerEntry = async (
       adjustmentAmount,
       returnAmount,
       notes,
+      session: requestedSession,
+      sessionYear: requestedSessionYear,
     } = req.body;
 
     const entry = await LedgerEntry.findById(id);
@@ -1170,7 +1273,15 @@ export const updateDealerLedgerEntry = async (
       throw new ApiError(404, "Associated dealer not found");
     }
 
-    // Revert previous balance impact
+    const oldSession = resolveLedgerSession(entry.date, entry.session, entry.sessionYear);
+    const newEntryDate = date ? new Date(date) : entry.date;
+    const newSession = resolveLedgerSession(
+      newEntryDate,
+      requestedSession !== undefined ? requestedSession : oldSession.session,
+      requestedSessionYear !== undefined ? requestedSessionYear : oldSession.year
+    );
+
+    // Revert previous balance impact from the session it was posted to
     const oldDebit = Number(entry.debit) || 0;
     const oldCredit = Number(entry.credit) || 0;
     const oldBonus = Number(entry.bonusAmount) || Number(entry.adjustmentAmount) || 0;
@@ -1185,10 +1296,13 @@ export const updateDealerLedgerEntry = async (
     const newRet = returnAmount !== undefined ? Math.max(0, Number(returnAmount) || 0) : oldRet;
     const newNetChange = newDebit - newCredit - newBonus - newRet;
 
-    dealer.currentBalance = dealer.currentBalance - oldNetChange + newNetChange;
+    applyDealerSessionDelta(dealer, oldSession.session, oldSession.year, -oldNetChange);
+    applyDealerSessionDelta(dealer, newSession.session, newSession.year, newNetChange);
     await dealer.save();
 
     if (date) entry.date = new Date(date);
+    entry.session = newSession.session;
+    entry.sessionYear = newSession.year;
     if (invoiceNumber !== undefined) entry.invoiceNumber = invoiceNumber.trim();
     if (moneyReceiptNumber !== undefined) entry.moneyReceiptNumber = moneyReceiptNumber.trim();
     if (transactionType) entry.transactionType = transactionType;
@@ -1245,9 +1359,10 @@ export const deleteDealerLedgerEntry = async (
       const bonus = Number(entry.bonusAmount) || Number(entry.adjustmentAmount) || 0;
       const ret = Number(entry.returnAmount) || 0;
       const netChange = debit - credit - bonus - ret;
+      const { session, year } = resolveLedgerSession(entry.date, entry.session, entry.sessionYear);
 
-      // Reverse balance
-      dealer.currentBalance -= netChange;
+      // Reverse the balance only in the session the entry belongs to
+      applyDealerSessionDelta(dealer, session, year, -netChange);
       await dealer.save();
     }
 
@@ -1296,6 +1411,8 @@ export const getSalesOfficerLedger = async (
 ): Promise<void> => {
   try {
     const { officerId } = req.params;
+    const { session, year: requestedYear } = resolveRequestedSession(req.query);
+    const activeYear = requestedYear || getYearFromDate(new Date());
 
     // Isolation check: if user is SalesOfficer, they can only view their own officer ledger
     if (req.user?.role === "SalesOfficer") {
@@ -1316,10 +1433,15 @@ export const getSalesOfficerLedger = async (
       .sort({ dealerCode: 1, businessName: 1 });
 
     const dealerIds = dealers.map((d) => d._id);
-    const entries = await LedgerEntry.find({
+    const entryFilter: any = {
       entityType: "DEALER",
       dealer: { $in: dealerIds },
-    });
+    };
+    if (session) {
+      Object.assign(entryFilter, buildSessionEntryFilter(session, activeYear));
+    }
+
+    const entries = await LedgerEntry.find(entryFilter);
 
     // Group entries by dealer
     const dealerEntriesMap = new Map<string, any[]>();
@@ -1359,7 +1481,9 @@ export const getSalesOfficerLedger = async (
 
       const netSales = Math.max(0, totalInvAmoTk - returnAmount);
       const balance = netSales - payment - bonus;
-      const overDues = Number(dealer.openingBalance) || 0;
+      const overDues = session
+        ? getDealerSessionOpeningBalance(dealer, session, activeYear)
+        : Number(dealer.openingBalance) || 0;
       const grandTotal = balance + overDues;
 
       sumTotalInv += totalInvAmoTk;
@@ -1378,6 +1502,8 @@ export const getSalesOfficerLedger = async (
         proprietorName: dealer.proprietorName,
         address: dealer.address,
         phone: dealer.phone,
+        territory: dealer.territory,
+        territoryName: (dealer.territory as any)?.name || "N/A",
         totalInvAmoTk,
         returnAmount,
         netSales,
@@ -1399,6 +1525,8 @@ export const getSalesOfficerLedger = async (
           territory: (officer.territory as any)?.name || "N/A",
           region: (officer.territory as any)?.region || "N/A",
         },
+        session: session || null,
+        sessionYear: session ? activeYear : null,
         rows,
         totals: {
           totalInvAmoTk: sumTotalInv,

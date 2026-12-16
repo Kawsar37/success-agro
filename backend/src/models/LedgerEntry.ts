@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document } from "mongoose";
 
 export type EntityType = "DEALER" | "SUPPLIER" | "ACCOUNT";
+export type LedgerSession = "JAN_JUN" | "JUL_DEC";
 export type TransactionType =
   | "INVOICE"
   | "COLLECTION"
@@ -23,6 +24,10 @@ export interface ILedgerEntry extends Document {
   referenceNumber: string;
   referenceId?: string;
   date: Date;
+  /** Half-year accounting session this entry belongs to. */
+  session?: LedgerSession;
+  /** Calendar year of the accounting session. */
+  sessionYear?: number;
   description: string;
   debit: number;
   credit: number;
@@ -74,6 +79,8 @@ const ledgerEntrySchema = new Schema<ILedgerEntry>(
     referenceNumber: { type: String, required: true },
     referenceId: { type: String },
     date: { type: Date, default: Date.now },
+    session: { type: String, enum: ["JAN_JUN", "JUL_DEC"] },
+    sessionYear: { type: Number },
     description: { type: String, required: true },
     debit: { type: Number, default: 0 },
     credit: { type: Number, default: 0 },
@@ -94,6 +101,7 @@ const ledgerEntrySchema = new Schema<ILedgerEntry>(
   { timestamps: true }
 );
 
+ledgerEntrySchema.index({ entityType: 1, dealer: 1, sessionYear: 1, session: 1, date: 1 });
 ledgerEntrySchema.index({ entityType: 1, dealer: 1, date: 1 });
 ledgerEntrySchema.index({ entityType: 1, account: 1, date: 1 });
 ledgerEntrySchema.index({ entityType: 1, supplier: 1, date: 1 });
